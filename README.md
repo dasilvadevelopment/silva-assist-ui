@@ -1,8 +1,8 @@
-# Welcome to your Expo app 👋
+# Silva Assist UI
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+React Native frontend for Silva Assist, built with [Expo](https://expo.dev) and TypeScript (expo-router, file-based routing).
 
-## Get started
+## Getting started
 
 1. Install dependencies
 
@@ -10,47 +10,52 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
    npm install
    ```
 
-2. Start the app
+2. Start the dev server
 
    ```bash
-   npx expo start
+   npm start
    ```
 
-In the output, you'll find options to open the app in a
+   Then open the app in one of:
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+   - **Expo Go** — scan the QR code with your phone (the phone must be on the same network as your computer)
+   - **Browser** — `npm run web`
+   - **Android emulator** — `npm run android` (requires Android Studio)
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+The home screen shows the live connection status of the [Silva Assist API](https://github.com/dasilvadevelopment/silva-assist-api).
 
-## Get a fresh project
+## Connecting to the API
 
-When you're ready, run:
+By default the app calls:
+
+| Platform | Default API URL |
+| --- | --- |
+| Web | `http://localhost:8000` |
+| Native | `http://192.168.0.129:8000` (the dev machine's LAN IP) |
+
+To point it somewhere else, create a `.env` file in this folder (then restart the dev server):
 
 ```bash
-npm run reset-project
+EXPO_PUBLIC_API_URL=http://192.168.0.129:8000
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+To run the API so a phone can reach it:
 
-### Other setup steps
+```bash
+cd silva-assist-api
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+(`--host 0.0.0.0` is required — by default uvicorn only listens on localhost, which a phone cannot reach.)
+
+## Project structure
+
+- `src/app/` — screens and routing (expo-router)
+- `src/lib/api.ts` — API base URL + typed API calls
+- `src/components/` — shared UI components
+- `src/constants/theme.ts` — colors, fonts, spacing
 
 ## Learn more
 
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- [Expo documentation](https://docs.expo.dev)
+- [Expo Router](https://docs.expo.dev/router/introduction)

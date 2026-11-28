@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "tmp-silva-ui",
-    "slug": "tmp-silva-ui",
+    "name": "Silva Assist",
+    "slug": "silva-assist-ui",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "tmpsilvaui",
+    "scheme": "silvaassist",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon"

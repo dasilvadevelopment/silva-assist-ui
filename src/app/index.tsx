@@ -1,98 +1,133 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
+import { API_BASE_URL, getHealth, type HealthResponse } from '@/lib/api';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
+type ConnectionState =
+  | { phase: 'loading' }
+  | { phase: 'connected'; health: HealthResponse }
+  | { phase: 'error'; message: string };
 
 export default function HomeScreen() {
+  const [state, setState] = useState<ConnectionState>({ phase: 'loading' });
+
+  const checkHealth = useCallback(async () => {
+    setState({ phase: 'loading' });
+    try {
+      const health = await getHealth();
+      setState({ phase: 'connected', health });
+    } catch (error) {
+      setState({
+        phase: 'error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    checkHealth();
+  }, [checkHealth]);
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
+        <ThemedText type="title" style={styles.title}>
+          Silva Assist
         </ThemedText>
 
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
+        <ThemedView type="backgroundElement" style={styles.statusCard}>
+          <ThemedView style={styles.statusRow}>
+            <ThemedView style={[styles.dot, { backgroundColor: DOT_COLORS[state.phase] }]} />
+            <ThemedText type="smallBold">
+              {state.phase === 'loading' && 'Checking API status…'}
+              {state.phase === 'connected' && 'API is healthy'}
+              {state.phase === 'error' && 'API unreachable'}
+            </ThemedText>
+          </ThemedView>
 
-        {Platform.OS === 'web' && <WebBadge />}
+          {state.phase === 'connected' ? (
+            <>
+              <ThemedText type="small">Service: {state.health.service}</ThemedText>
+              <ThemedText type="small">Status: {state.health.status}</ThemedText>
+            </>
+          ) : state.phase === 'error' ? (
+            <ThemedText type="small" style={styles.message}>
+              {state.message}
+            </ThemedText>
+          ) : null}
+
+          <ThemedText type="code" style={styles.apiUrl}>
+            {API_BASE_URL}
+          </ThemedText>
+
+          <Pressable
+            onPress={checkHealth}
+            style={({ pressed }) => [styles.refresh, pressed && styles.refreshPressed]}
+            hitSlop={Spacing.one}
+          >
+            <ThemedText type="link">Check again</ThemedText>
+          </Pressable>
+        </ThemedView>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
+const DOT_COLORS = {
+  loading: '#f59e0b',
+  connected: '#22c55e',
+  error: '#ef4444',
+} as const;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     justifyContent: 'center',
-    flexDirection: 'row',
   },
   safeArea: {
     flex: 1,
+    width: '100%',
+    alignSelf: 'center',
+    maxWidth: 560,
     paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
-  },
-  heroSection: {
-    alignItems: 'center',
+    gap: Spacing.five,
     justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
   },
   title: {
     textAlign: 'center',
   },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
+  statusCard: {
+    alignItems: 'center',
     gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.five,
+    borderRadius: Spacing.three,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  dot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  message: {
+    textAlign: 'center',
+  },
+  apiUrl: {
+    opacity: 0.7,
+  },
+  refresh: {
+    paddingVertical: Spacing.one,
+    paddingHorizontal: Spacing.two,
+  },
+  refreshPressed: {
+    opacity: 0.6,
   },
 });
