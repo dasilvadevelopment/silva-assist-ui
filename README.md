@@ -26,17 +26,17 @@ The home screen shows the live connection status of the [Silva Assist API](https
 
 ## Connecting to the API
 
-By default the app calls:
+By default the app calls (see `src/constants/config.ts`):
 
 | Platform | Default API URL |
 | --- | --- |
 | Web | `http://localhost:8000` |
-| Native | `http://192.168.0.129:8000` (the dev machine's LAN IP) |
+| Native | `http://acer-predator.taile3e54e.ts.net:8000` (the dev machine's Tailscale MagicDNS name) |
 
 To point it somewhere else, create a `.env` file in this folder (then restart the dev server):
 
 ```bash
-EXPO_PUBLIC_API_URL=http://192.168.0.129:8000
+EXPO_PUBLIC_API_URL=http://acer-predator.taile3e54e.ts.net:8000
 ```
 
 To run the API so a phone can reach it:
@@ -47,6 +47,35 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 (`--host 0.0.0.0` is required — by default uvicorn only listens on localhost, which a phone cannot reach.)
+
+## Running everything for on-device testing
+
+Test the app on your phone over Tailscale (no shared Wi-Fi needed — the phone just has to be signed into the same tailnet):
+
+1. **Start the API** (in `silva-assist-api`):
+
+   ```bash
+   uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+   ```
+
+   Verify from this machine: open `http://acer-predator.taile3e54e.ts.net:8000/health`.
+
+2. **Start the Expo dev server** (in `silva-assist-ui`) so the bundle URL uses the Tailscale hostname instead of a LAN IP:
+
+   ```powershell
+   $env:REACT_NATIVE_PACKAGER_HOSTNAME = "acer-predator.taile3e54e.ts.net"
+   npx expo start
+   ```
+
+3. **Open the app** — scan the QR code with the Expo Go app (Android) or the Camera app (iOS). It points at `exp://acer-predator.taile3e54e.ts.net:8081`.
+
+4. **Firewall** — allow inbound TCP on ports `8000` (API) and `8081` (Expo/Metro) for the current network profile.
+
+### Quick checklist on the phone
+
+- Home screen shows a green "connected" status against the API.
+- Chat tab: pick a model, send a message, see the reply stream.
+- Files tab: facets load, the list pages on scroll, search highlights matches, needs-review items can be approved/rejected, and a file opens in the detail panel (slide-over on the phone).
 
 ## Project structure
 

@@ -184,3 +184,143 @@ export async function patchFile(fileId: string, patch: FilePatch): Promise<FileR
   await assertOk(response);
   return (await response.json()) as FileRecord;
 }
+
+/** One value of a facet, with a count (mirrors `FacetBucket`). */
+export interface FacetBucket {
+  value: string;
+  count: number;
+}
+
+/** Distinct category/city values with counts (mirrors `FileFacets`). */
+export interface FileFacets {
+  categories: FacetBucket[];
+  cities: FacetBucket[];
+}
+
+/** Paginated list of files (mirrors `FileList`). */
+export interface FilePage {
+  items: FileRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** Optional filters accepted by {@link listFiles} (`GET /api/files`). */
+export type ListFilesParams = {
+  category?: string;
+  city?: string;
+  status?: FileStatus;
+  limit?: number;
+  offset?: number;
+};
+
+/** One grouped search result (mirrors `SearchHit`). */
+export interface SearchHit {
+  file_id: string;
+  filename: string;
+  category: string | null;
+  city: string | null;
+  document_date: string | null;
+  merchant: string | null;
+  /** Decimal serialized as a string by the API, e.g. "3280.00". */
+  total_amount: string | null;
+  currency: string | null;
+  chunk_index: number | null;
+  /** Best-matching chunk of the file, containing the matched text. */
+  snippet: string;
+  score: number;
+}
+
+/** Response of {@link searchFiles} (mirrors `SearchResults`). */
+export interface SearchResults {
+  query: string;
+  results: SearchHit[];
+}
+
+/** Build a query string, skipping undefined/empty values. */
+function withQuery(path: string, params: Record<string, string | number | undefined>): string {
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') {
+      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+    }
+  }
+  return parts.length > 0 ? `${path}?${parts.join('&')}` : path;
+}
+
+/** List files with optional filters, newest first (`GET /api/files`). */
+export async function listFiles(params: ListFilesParams = {}): Promise<FilePage> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${withQuery('/api/files', params)}`);
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+  return (await response.json()) as FilePage;
+}
+
+/** Facet values (categories, cities) with counts (`GET /api/files/facets`). */
+export async function getFileFacets(): Promise<FileFacets> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/files/facets`);
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+  return (await response.json()) as FileFacets;
+}
+
+/**
+ * Hybrid (vector + full-text) search (`GET /api/search`), merged with RRF
+ * and grouped per file — each hit carries its best-matching chunk as a
+ * snippet.
+ */
+export async function searchFiles(
+  query: string,
+  filters: { category?: string; city?: string } = {},
+  limit = 20,
+): Promise<SearchResults> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}${withQuery('/api/search', { q: query, ...filters, limit })}`,
+    );
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+  return (await response.json()) as SearchResults;
+}
+
+/**
+ * Re-run the ingestion pipeline for a file
+ * (`POST /api/files/{id}/reprocess`), e.g. after a failed attempt.
+ */
+export async function reprocessFile(fileId: string): Promise<FileRecord> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/files/${fileId}/reprocess`, { method: 'POST' });
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+  return (await response.json()) as FileRecord;
+}
+
+/** Delete a file record, its search chunks and the stored bytes. */
+export async function deleteFile(fileId: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/files/${fileId}`, { method: 'DELETE' });
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+}
+
+/** URL serving the original stored bytes of a file (for previews). */
+export function fileContentUrl(fileId: string): string {
+  return `${API_BASE_URL}/api/files/${fileId}/content`;
+}

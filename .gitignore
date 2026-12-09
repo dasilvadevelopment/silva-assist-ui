@@ -42,3 +42,6 @@ example
 # generated native folders
 /ios
 /android
+
+# Dev server logs
+expo-out.log

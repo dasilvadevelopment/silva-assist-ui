@@ -1,10 +1,11 @@
-import { Picker } from '@expo/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -34,6 +35,7 @@ export default function ChatScreen() {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [reloadModels, setReloadModels] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const nextIdRef = useRef(1);
@@ -129,15 +131,67 @@ export default function ChatScreen() {
           <View style={styles.header}>
             <ThemedText type="subtitle">Chat</ThemedText>
             {models.length > 0 && selectedModel !== null ? (
-              <Picker
-                selectedValue={selectedModel}
-                onValueChange={setSelectedModel}
-                enabled={!isStreaming}
-                accessibilityLabel="Select model">
-                {models.map((model) => (
-                  <Picker.Item key={model} label={model} value={model} />
-                ))}
-              </Picker>
+              <>
+                <Pressable
+                  onPress={() => setModelPickerOpen(true)}
+                  disabled={isStreaming}
+                  hitSlop={Spacing.one}
+                  accessibilityLabel="Select model"
+                  style={({ pressed }) => [
+                    styles.modelPicker,
+                    (pressed || isStreaming) && styles.pressed,
+                  ]}>
+                  <ThemedText type="smallBold" numberOfLines={1} style={styles.modelPickerLabel}>
+                    {selectedModel}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    ▾
+                  </ThemedText>
+                </Pressable>
+
+                <Modal
+                  visible={modelPickerOpen}
+                  transparent
+                  animationType="fade"
+                  onRequestClose={() => setModelPickerOpen(false)}>
+                  <Pressable
+                    style={styles.pickerBackdrop}
+                    onPress={() => setModelPickerOpen(false)}>
+                    <ThemedView type="backgroundElement" style={styles.pickerSheet}>
+                      <ThemedText type="smallBold" style={styles.pickerTitle}>
+                        Model
+                      </ThemedText>
+                      <ScrollView style={styles.pickerList}>
+                        {models.map((model) => (
+                          <Pressable
+                            key={model}
+                            onPress={() => {
+                              setSelectedModel(model);
+                              setModelPickerOpen(false);
+                            }}
+                            style={({ pressed }) => [
+                              styles.pickerOption,
+                              pressed && styles.pressed,
+                              model === selectedModel && styles.pickerOptionSelected,
+                            ]}>
+                            <ThemedText type="default" numberOfLines={1}>
+                              {model}
+                            </ThemedText>
+                            {model === selectedModel ? (
+                              <ThemedText type="smallBold">✓</ThemedText>
+                            ) : null}
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                      <Pressable
+                        onPress={() => setModelPickerOpen(false)}
+                        style={({ pressed }) => [styles.pickerCancel, pressed && styles.pressed]}>
+                        <ThemedText type="smallBold">Cancel</ThemedText>
+                      </Pressable>
+                    </ThemedView>
+                  </Pressable>
+                </Modal>
+              </>
             ) : (
               <ThemedText type="small" themeColor="textSecondary">
                 {modelsError ? 'No models available' : 'Loading models…'}
@@ -310,6 +364,55 @@ const styles = StyleSheet.create({
   },
   actionText: {
     color: '#ffffff',
+  },
+  modelPicker: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    maxWidth: 220,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+    borderRadius: Spacing.two,
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: 'rgba(127, 127, 127, 0.4)',
+  },
+  modelPickerLabel: {
+    flexShrink: 1,
+  },
+  pickerBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+  },
+  pickerSheet: {
+    borderTopLeftRadius: Spacing.three,
+    borderTopRightRadius: Spacing.three,
+    padding: Spacing.three,
+    paddingBottom: Spacing.four,
+    gap: Spacing.two,
+  },
+  pickerTitle: {
+    textAlign: 'center',
+  },
+  pickerList: {
+    maxHeight: 320,
+  },
+  pickerOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.two,
+    borderRadius: Spacing.two,
+  },
+  pickerOptionSelected: {
+    backgroundColor: 'rgba(127, 127, 127, 0.15)',
+  },
+  pickerCancel: {
+    alignItems: 'center',
+    paddingVertical: Spacing.two,
   },
   pressed: {
     opacity: 0.6,
