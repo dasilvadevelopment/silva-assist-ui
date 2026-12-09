@@ -26,6 +26,13 @@
     "plugins": [
       "expo-router",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Silva Assist accesses your photos so you can upload receipts and documents.",
+          "cameraPermission": "Silva Assist uses the camera so you can take a photo of a document."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#208AEF",

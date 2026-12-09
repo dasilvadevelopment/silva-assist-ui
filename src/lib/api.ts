@@ -1,18 +1,9 @@
-import { Platform } from 'react-native';
+import { API_BASE_URL } from '@/constants/config';
 
-/**
- * Base URL for the Silva Assist API (no trailing slash).
- *
- * Override with `EXPO_PUBLIC_API_URL` in a local `.env` file, e.g.:
- *   EXPO_PUBLIC_API_URL=http://192.168.0.129:8000
- *
- * Defaults:
- * - web:    the API is expected on the same machine (localhost)
- * - native: the dev machine's LAN IP (update if yours differs)
- */
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL ??
-  (Platform.OS === 'web' ? 'http://localhost:8000' : 'http://192.168.0.129:8000');
+// Re-exported so existing imports from '@/lib/api' keep working; the
+// canonical definition (with the EXPO_PUBLIC_API_URL override) lives in
+// '@/constants/config'.
+export { API_BASE_URL };
 
 /** Shape of the `/health` endpoint response. */
 export interface HealthResponse {

@@ -8,7 +8,11 @@ export function useColorScheme() {
   const [hasHydrated, setHasHydrated] = useState(false);
 
   useEffect(() => {
-    setHasHydrated(true);
+    // Defer to the next frame so the effect body never sets state
+    // synchronously (react-hooks/set-state-in-effect); the first client
+    // render still matches the server-rendered 'light'.
+    const id = requestAnimationFrame(() => setHasHydrated(true));
+    return () => cancelAnimationFrame(id);
   }, []);
 
   const colorScheme = useRNColorScheme();
