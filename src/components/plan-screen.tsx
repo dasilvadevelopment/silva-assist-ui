@@ -28,6 +28,7 @@ import {
   deleteTodo,
   getPlannerStatus,
   listEvents,
+  listTodoLists,
   listTodos,
   snoozeTodo,
   updateEvent,
@@ -204,7 +205,16 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState<Todo | 'new' | null>(null);
-  const groups = useMemo(() => groupTodos(todos ?? []), [todos]);
+  const [lists, setLists] = useState<string[]>([]);
+  const [defaultList, setDefaultList] = useState<string>('');
+  /** Filter: one list, or null for all lists. */
+  const [shownList, setShownList] = useState<string | null>(null);
+  const shown = useMemo(
+    () => (todos ?? []).filter((item) => shownList === null || item.list === shownList),
+    [todos, shownList],
+  );
+  const groups = useMemo(() => groupTodos(shown), [shown]);
+  const severalLists = lists.length > 1;
   if (openUid && openUid !== openedUid && todos !== null) {
     // Opened from a notification: show that todo once it is loaded.
     setOpenedUid(openUid);
@@ -216,7 +226,10 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
 
   const load = useCallback(async () => {
     try {
-      setTodos(await listTodos());
+      const [items, info] = await Promise.all([listTodos(), listTodoLists()]);
+      setTodos(items);
+      setLists(info.lists);
+      setDefaultList(info.default);
       setError(null);
     } catch (cause) {
       setError(messageOf(cause));
@@ -245,6 +258,26 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
         {showTitle ? <ThemedText type="smallBold">Todos</ThemedText> : <View />}
         <AddButton label="Todo" onPress={() => setEditing('new')} />
       </View>
+      {severalLists ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          {[null, ...lists].map((name) => (
+            <Pressable
+              key={name ?? '__all'}
+              onPress={() => setShownList(name)}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor:
+                    shownList === name ? theme.accentSoft : theme.backgroundSelected,
+                },
+              ]}>
+              <ThemedText type="small" style={shownList === name ? { color: theme.accent } : undefined}>
+                {name ?? 'All'}
+              </ThemedText>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
       <ScrollView
         contentContainerStyle={styles.list}
         refreshControl={
@@ -263,7 +296,7 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
           </ThemedText>
         ) : null}
         {todos === null && !error ? <ActivityIndicator /> : null}
-        {todos !== null && todos.length === 0 ? (
+        {todos !== null && shown.length === 0 ? (
           <ThemedText type="small" themeColor="textSecondary" style={styles.empty}>
             Nothing to do. Tell Silva in the chat (“I need to … before Friday”) or tap + Todo.
           </ThemedText>
@@ -296,11 +329,16 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
                     {todo.priority !== null && todo.priority <= 3 ? '❗ ' : ''}
                     {todo.title}
                   </ThemedText>
-                  {todo.due ? (
+                  {todo.due || (severalLists && shownList === null) ? (
                     <ThemedText
                       type="small"
                       style={{ color: todo.overdue ? theme.danger : theme.textSecondary }}>
-                      {dueLabel(todo.due, todo.due_has_time)}
+                      {[
+                        todo.due ? dueLabel(todo.due, todo.due_has_time) : null,
+                        severalLists && shownList === null ? todo.list : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </ThemedText>
                   ) : null}
                 </View>
@@ -312,6 +350,8 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
       {editing !== null ? (
         <TodoSheet
           todo={editing === 'new' ? null : editing}
+          lists={lists}
+          initialList={shownList ?? defaultList}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -325,10 +365,14 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
 
 function TodoSheet({
   todo,
+  lists,
+  initialList,
   onClose,
   onSaved,
 }: {
   todo: Todo | null;
+  lists: string[];
+  initialList: string;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -339,6 +383,7 @@ function TodoSheet({
   const [time, setTime] = useState(initial.time);
   const [priority, setPriority] = useState(todo?.priority ? String(todo.priority) : '');
   const [notes, setNotes] = useState(todo?.notes ?? '');
+  const [list, setList] = useState(todo?.list ?? initialList);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const due = joinWhen(day, time);
@@ -364,7 +409,9 @@ function TodoSheet({
       priority: priority ? Math.min(9, Math.max(1, Number(priority))) : null,
       notes: notes.trim() || null,
     };
-    void run(() => (todo ? updateTodo(todo.uid, body) : addTodo(body)));
+    void run(() =>
+      todo ? updateTodo(todo.uid, body) : addTodo({ ...body, list: list || null }),
+    );
   }
 
   return (
@@ -398,6 +445,28 @@ function TodoSheet({
           </Pressable>
         ))}
       </View>
+      {!todo && lists.length > 1 ? (
+        <View style={styles.chips}>
+          {lists.map((name) => (
+            <Pressable
+              key={name}
+              onPress={() => setList(name)}
+              style={[
+                styles.chip,
+                { backgroundColor: list === name ? theme.accentSoft : theme.backgroundSelected },
+              ]}>
+              <ThemedText type="small" style={list === name ? { color: theme.accent } : undefined}>
+                {name}
+              </ThemedText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {todo && lists.length > 1 ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          List: {todo.list}
+        </ThemedText>
+      ) : null}
       <Field label="Priority (1 high – 9 low)" value={priority} onChange={setPriority} keyboard="number-pad" />
       <Field label="Notes" value={notes} onChange={setNotes} multiline />
       {error ? (

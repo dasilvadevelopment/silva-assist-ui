@@ -131,6 +131,8 @@ export interface Todo {
   completed: boolean;
   completed_at: string | null;
   overdue: boolean;
+  /** The todo list it is in. */
+  list: string;
 }
 
 export interface TodoInput {
@@ -138,6 +140,21 @@ export interface TodoInput {
   due?: string | null;
   priority?: number | null;
   notes?: string | null;
+  /** Only when adding: the list to put it in (default list if omitted). */
+  list?: string | null;
+}
+
+export interface TodoLists {
+  lists: string[];
+  default: string;
+}
+
+export function listTodoLists(): Promise<TodoLists> {
+  return request<TodoLists>('/api/todo-lists');
+}
+
+export function createTodoList(name: string): Promise<{ created: string }> {
+  return request<{ created: string }>('/api/todo-lists', { method: 'POST', ...jsonBody({ name }) });
 }
 
 export interface CalendarEvent {
