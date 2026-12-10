@@ -89,6 +89,19 @@ Open **Silva Dev** on the phone: it lists the running dev server (or tap
 `npm run start:go` still starts Expo Go mode; there notifications, voice
 from the side button and the share sheet are hidden.
 
+## APKs from GitHub (no Android Studio)
+
+`.github/workflows/android.yml` builds the apps on GitHub:
+
+- every push to `development` → **Silva** (release build, talks to
+  `https://silva.taile3e54e.ts.net`, needs no laptop);
+- Actions → **Android builds** → Run workflow → `development` or `both` →
+  also **Silva Dev** (needed again only when native code, `app.json`,
+  `app.config.js` or native packages change).
+
+Each run publishes a release `android-<n>` with the APK(s): on the phone open
+the repo's **Releases** → download the APK → open it to install or update.
+
 ## Connecting to the API
 
 By default the app calls (see `src/constants/config.ts`):
@@ -96,9 +109,9 @@ By default the app calls (see `src/constants/config.ts`):
 | Platform | Default API URL |
 | --- | --- |
 | Web | `http://localhost:8000` |
-| Native | `http://acer-predator.taile3e54e.ts.net:8000` (the dev machine's Tailscale MagicDNS name) |
+| Native | `https://silva.taile3e54e.ts.net` (the server, CT 119 on hooyah) |
 
-To point it somewhere else, create a `.env` file in this folder (then restart the dev server):
+To point it at the API on the laptop instead, create a `.env` file in this folder (then restart the dev server):
 
 ```bash
 EXPO_PUBLIC_API_URL=http://acer-predator.taile3e54e.ts.net:8000

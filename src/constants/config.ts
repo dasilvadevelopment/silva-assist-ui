@@ -10,8 +10,8 @@ import { Platform } from 'react-native';
  * a one-variable change. Nothing assumes a scheme or a host.
  */
 
-/** Dev laptop over Tailscale (MagicDNS name). */
-const DEFAULT_NATIVE_API_URL = 'http://acer-predator.taile3e54e.ts.net:8000';
+/** The server (CT 119 "silva") behind Tailscale Serve. */
+const DEFAULT_NATIVE_API_URL = 'https://silva.taile3e54e.ts.net';
 
 /** The web dev server runs on the same machine as the API in development. */
 const DEFAULT_WEB_API_URL = 'http://localhost:8000';
