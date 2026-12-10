@@ -89,14 +89,14 @@ export interface UploadItem {
   height?: number;
 }
 
-function unreachableError(cause: unknown): Error {
+export function unreachableError(cause: unknown): Error {
   return new Error(
     `Could not reach the API at ${API_BASE_URL} — is it running? ` +
       (cause instanceof Error ? `(${cause.message})` : ''),
   );
 }
 
-function httpError(status: number, statusText: string, body: string): Error {
+export function httpError(status: number, statusText: string, body: string): Error {
   try {
     const data = JSON.parse(body) as { detail?: unknown };
     if (typeof data.detail === 'string') {

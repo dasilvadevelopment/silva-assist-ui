@@ -1371,7 +1371,8 @@ function MessageBubble({
           <ThemedText type="small" themeColor="textSecondary">
             Remembered from
           </ThemedText>
-          {message.recalled.map((chat) => (
+          {/* Several turns can come from the same chat: one chip per chat. */}
+          {uniqueChats(message.recalled).map((chat) => (
             <Pressable
               key={chat.chat_id}
               onPress={() => onOpenChat(chat.chat_id)}
@@ -1432,4 +1433,8 @@ function AttachOption({
       <ThemedText type="default">{label}</ThemedText>
     </Pressable>
   );
+}
+
+function uniqueChats<T extends { chat_id: string }>(chats: T[]): T[] {
+  return chats.filter((chat, index) => chats.findIndex((c) => c.chat_id === chat.chat_id) === index);
 }
