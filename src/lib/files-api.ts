@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import { API_BASE_URL } from '@/constants/config';
+import { apiFetch, apiUrl, authHeaders, handleUnauthorized } from '@/lib/auth';
 
 /** Processing state of a file (mirrors the API's FileStatus). */
 export type FileStatus = 'pending' | 'processing' | 'done' | 'failed' | 'needs_review';
@@ -10,6 +11,18 @@ const FINAL_STATUSES: FileStatus[] = ['done', 'needs_review', 'failed'];
 /** True when processing a file will not change anymore. */
 export function isFinalStatus(status: FileStatus): boolean {
   return FINAL_STATUSES.includes(status);
+}
+
+/**
+ * One answer to a classifier question (mirrors `CategoryOption`): a
+ * category path such as `bills/restaurant`, and whether answering with it
+ * creates a new (sub)category.
+ */
+export interface CategoryOption {
+  path: string;
+  is_new: boolean;
+  description: string | null;
+  parent_description: string | null;
 }
 
 /** A file record as returned by the API (mirrors `FileOut`). */
@@ -35,8 +48,15 @@ export interface FileRecord {
   status: FileStatus;
   error: string | null;
   confidence: number | null;
+  /** The user's note on the upload (e.g. "work dinner"), used to pick the folder. */
+  caption: string | null;
+  /** Open classifier question (needs_review files), answered via {@link answerFile}. */
+  question: string | null;
+  options: CategoryOption[] | null;
   created_at: string;
   updated_at: string;
+  /** Signed, expiring path to the original bytes (works without the token). */
+  content_url: string;
 }
 
 /** One entry of the `POST /api/files` response (mirrors `UploadResult`). */
@@ -100,10 +120,13 @@ async function assertOk(response: Response): Promise<void> {
  *
  * Uses XMLHttpRequest instead of fetch because only XHR reports upload
  * progress on React Native. `onProgress` receives a 0..1 fraction.
+ * `caption` is an optional note for all files ("work dinner") that steers
+ * which folder they are filed in.
  */
 export function uploadFiles(
   items: UploadItem[],
   onProgress?: (fraction: number) => void,
+  caption?: string,
 ): Promise<UploadResult[]> {
   return new Promise<UploadResult[]>((resolve, reject) => {
     void (async () => {
@@ -124,9 +147,13 @@ export function uploadFiles(
           append('files', { uri: item.uri, name: item.name, type: item.mimeType });
         }
       }
+      if (caption?.trim()) {
+        append('caption', caption.trim());
+      }
 
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${API_BASE_URL}/api/files`);
+      Object.entries(authHeaders()).forEach(([name, value]) => xhr.setRequestHeader(name, value));
       xhr.upload.onprogress = (event) => {
         // RN types the callback argument as a bare Event; at runtime it
         // carries the usual progress fields.
@@ -146,6 +173,12 @@ export function uploadFiles(
           } catch {
             reject(new Error('Upload response was not valid JSON'));
           }
+        } else if (xhr.status === 401) {
+          try {
+            handleUnauthorized();
+          } catch (error) {
+            reject(error);
+          }
         } else {
           reject(httpError(xhr.status, xhr.statusText, xhr.responseText));
         }
@@ -161,7 +194,7 @@ export function uploadFiles(
 export async function getFile(fileId: string): Promise<FileRecord> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/files/${fileId}`);
+    response = await apiFetch(`${API_BASE_URL}/api/files/${fileId}`);
   } catch (error) {
     throw unreachableError(error);
   }
@@ -173,7 +206,7 @@ export async function getFile(fileId: string): Promise<FileRecord> {
 export async function patchFile(fileId: string, patch: FilePatch): Promise<FileRecord> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/files/${fileId}`, {
+    response = await apiFetch(`${API_BASE_URL}/api/files/${fileId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
@@ -252,7 +285,7 @@ function withQuery(path: string, params: Record<string, string | number | undefi
 export async function listFiles(params: ListFilesParams = {}): Promise<FilePage> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${withQuery('/api/files', params)}`);
+    response = await apiFetch(`${API_BASE_URL}${withQuery('/api/files', params)}`);
   } catch (error) {
     throw unreachableError(error);
   }
@@ -264,7 +297,7 @@ export async function listFiles(params: ListFilesParams = {}): Promise<FilePage>
 export async function getFileFacets(): Promise<FileFacets> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/files/facets`);
+    response = await apiFetch(`${API_BASE_URL}/api/files/facets`);
   } catch (error) {
     throw unreachableError(error);
   }
@@ -284,7 +317,7 @@ export async function searchFiles(
 ): Promise<SearchResults> {
   let response: Response;
   try {
-    response = await fetch(
+    response = await apiFetch(
       `${API_BASE_URL}${withQuery('/api/search', { q: query, ...filters, limit })}`,
     );
   } catch (error) {
@@ -297,11 +330,22 @@ export async function searchFiles(
 /**
  * Re-run the ingestion pipeline for a file
  * (`POST /api/files/{id}/reprocess`), e.g. after a failed attempt.
+ * Passing `caption` first sets the file's note (`''` clears it), so a note
+ * added later re-files the file.
  */
-export async function reprocessFile(fileId: string): Promise<FileRecord> {
+export async function reprocessFile(fileId: string, caption?: string): Promise<FileRecord> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/files/${fileId}/reprocess`, { method: 'POST' });
+    response = await apiFetch(
+      `${API_BASE_URL}/api/files/${fileId}/reprocess`,
+      caption === undefined
+        ? { method: 'POST' }
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ caption }),
+          },
+    );
   } catch (error) {
     throw unreachableError(error);
   }
@@ -313,14 +357,81 @@ export async function reprocessFile(fileId: string): Promise<FileRecord> {
 export async function deleteFile(fileId: string): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/files/${fileId}`, { method: 'DELETE' });
+    response = await apiFetch(`${API_BASE_URL}/api/files/${fileId}`, { method: 'DELETE' });
   } catch (error) {
     throw unreachableError(error);
   }
   await assertOk(response);
 }
 
+/**
+ * Answer a file's open question (`POST /api/files/{id}/answer`) with one
+ * of its options or a custom path. Missing categories are created, the
+ * file is moved into place and comes back as `done`.
+ */
+export async function answerFile(
+  fileId: string,
+  path: string,
+  description?: string,
+): Promise<FileRecord> {
+  let response: Response;
+  try {
+    response = await apiFetch(`${API_BASE_URL}/api/files/${fileId}/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, description: description ?? null }),
+    });
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+  return (await response.json()) as FileRecord;
+}
+
+/** What a folder in the Files tab is (mirrors `FolderOut.kind`). */
+export type FolderKind = 'category' | 'subcategory' | 'city' | 'inbox' | 'folder';
+
+/** A folder on disk under the storage root (mirrors `FolderOut`). */
+export interface Folder {
+  name: string;
+  path: string;
+  kind: FolderKind;
+  /** Display name — the original city spelling for city folders. */
+  label: string;
+  description: string | null;
+  /** Files in this folder and everything below it. */
+  file_count: number;
+}
+
+/** One folder's contents (mirrors `BrowseResult`). */
+export interface BrowseResult {
+  path: string;
+  breadcrumbs: { name: string; label: string; path: string }[];
+  folders: Folder[];
+  files: FileRecord[];
+}
+
+/**
+ * List a folder exactly as it is on disk (`GET /api/files/browse`):
+ * category → subcategory → (city) → files. `path` '' is the root.
+ */
+export async function browseFiles(path = ''): Promise<BrowseResult> {
+  let response: Response;
+  try {
+    response = await apiFetch(`${API_BASE_URL}${withQuery('/api/files/browse', { path })}`);
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+  return (await response.json()) as BrowseResult;
+}
+
+/** Split a category path into its levels: `bills/restaurant` → `['bills', 'restaurant']`. */
+export function pathLevels(path: string): string[] {
+  return path.split('/').filter(Boolean);
+}
+
 /** URL serving the original stored bytes of a file (for previews). */
-export function fileContentUrl(fileId: string): string {
-  return `${API_BASE_URL}/api/files/${fileId}/content`;
+export function fileContentUrl(file: Pick<FileRecord, 'content_url'>): string {
+  return apiUrl(file.content_url);
 }

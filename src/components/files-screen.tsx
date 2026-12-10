@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -11,54 +12,40 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FileDetail } from '@/components/file-detail';
+import { Icon, type IconName } from '@/components/icon';
+import { fileMetaLine, QuestionCard } from '@/components/question-card';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
+  browseFiles,
   fileContentUrl,
   getFile,
-  getFileFacets,
-  listFiles,
   searchFiles,
-  type FileFacets,
+  type BrowseResult,
   type FileRecord,
-  type FileStatus,
+  type Folder,
+  type FolderKind,
   type SearchHit,
 } from '@/lib/files-api';
+import { refreshQuestions, useOpenQuestions } from '@/lib/questions-store';
 
-const PAGE_SIZE = 50;
 /** Queries shorter than this browse instead of searching. */
 const MIN_SEARCH_LENGTH = 2;
-
-const STATUS_CHIPS: { value: FileStatus | 'all'; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'needs_review', label: 'Needs review' },
-  { value: 'done', label: 'Filed' },
-  { value: 'failed', label: 'Failed' },
-];
-
-const STATUS_COLORS: Record<string, string> = {
-  done: '#22c55e',
-  needs_review: '#f59e0b',
-  failed: '#ef4444',
-  pending: '#60646c',
-  processing: '#60646c',
-};
+/** Question cards shown before "Show all". */
+const QUESTIONS_PREVIEW = 3;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** The browsing-list request result, tagged with the key it belongs to. */
+/** The folder listing, tagged with the key (folder + refresh) it belongs to. */
 interface BrowseState {
   key: string;
-  items: FileRecord[];
-  total: number;
+  result: BrowseResult | null;
   error: string | null;
 }
 
@@ -84,38 +71,32 @@ function useHighlightedSegments(text: string, query: string) {
       .map((part) => ({ text: part, match: testRegex.test(part) }));
   }, [text, query]);
 }
+
 /**
- * Files tab: browse by category/city facets, full-text + vector search with
- * snippet highlights, a needs-review approval flow, and a detail panel
- * (side-by-side on wide screens, slide-over on phones).
+ * Files tab: "Needs your input" questions at the top, then the folder
+ * tree exactly as it is on disk (category → subcategory → city → files),
+ * hybrid search, and a detail panel (side-by-side on wide screens,
+ * slide-over on phones).
  */
 export function FilesScreen() {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const isWide = width >= 900;
 
-  const [facets, setFacets] = useState<FileFacets>({ categories: [], cities: [] });
-  const [category, setCategory] = useState<string | null>(null);
-  const [city, setCity] = useState<string | null>(null);
-  const [status, setStatus] = useState<FileStatus | 'all'>('all');
-
+  const [folder, setFolder] = useState('');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-
-  // Browsing list. Keyed by filter+refresh so a stale response for an older
-  // filter combination is never shown, and "loading" can be derived instead
-  // of set synchronously in an effect.
   const [browse, setBrowse] = useState<BrowseState | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [search, setSearch] = useState<SearchState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
-
-  // Search results, keyed by the debounced query the same way.
-  const [search, setSearch] = useState<SearchState | null>(null);
+  const [showAllQuestions, setShowAllQuestions] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<FileRecord | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  const { files: questions } = useOpenQuestions();
 
   // Debounce the search box so we do not hit the API on every keystroke.
   useEffect(() => {
@@ -124,38 +105,40 @@ export function FilesScreen() {
   }, [query]);
 
   const searchMode = debouncedQuery.length >= MIN_SEARCH_LENGTH;
-
-  // Facets are small and stable — load them once per mount/refresh.
-  useEffect(() => {
-    let cancelled = false;
-    getFileFacets().then(
-      (data) => {
-        if (!cancelled) {
-          setFacets(data);
-        }
-      },
-      () => {
-        // Facets are best-effort; the list itself surfaces real errors.
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshKey]);
-
-  // Derived keys: the browse effect stores its result under this key, so a
-  // stale response for an older filter combination is never displayed and
-  // "loading" can be derived instead of set synchronously in an effect.
-  const browseKey = `${category ?? ''}|${city ?? ''}|${status}|${refreshKey}`;
-
-  const items = browse?.key === browseKey ? browse.items : [];
-  const total = browse?.key === browseKey ? browse.total : 0;
-  const error = browse?.key === browseKey ? browse.error : null;
-  const loading = !searchMode && browse?.key !== browseKey;
+  const browseKey = `${folder}|${refreshKey}`;
+  const listing = browse?.key === browseKey ? browse.result : null;
+  const browseError = browse?.key === browseKey ? browse.error : null;
+  const browseLoading = !searchMode && browse?.key !== browseKey;
 
   const hits = search?.query === debouncedQuery ? search.hits : null;
   const searchError = search?.query === debouncedQuery ? search.error : null;
   const searchLoading = searchMode && search?.query !== debouncedQuery;
+
+  // The current folder, refetched on navigation and refresh.
+  useEffect(() => {
+    if (searchMode) {
+      return;
+    }
+    let cancelled = false;
+    browseFiles(folder)
+      .then((result) => {
+        if (!cancelled) {
+          setBrowse({ key: browseKey, result, error: null });
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setBrowse({
+            key: browseKey,
+            result: null,
+            error: cause instanceof Error ? cause.message : 'Could not load files',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [browseKey, folder, searchMode]);
 
   // Hybrid search when the query is long enough.
   useEffect(() => {
@@ -183,80 +166,27 @@ export function FilesScreen() {
     };
   }, [debouncedQuery, searchMode, refreshKey]);
 
-  // Browsing list: refetch the first page whenever a filter changes.
-  useEffect(() => {
-    if (searchMode) {
-      return;
-    }
-    let cancelled = false;
-    listFiles({
-      category: category ?? undefined,
-      city: city ?? undefined,
-      status: status === 'all' ? undefined : status,
-      limit: PAGE_SIZE,
-      offset: 0,
-    })
-      .then((page) => {
-        if (!cancelled) {
-          setBrowse({ key: browseKey, items: page.items, total: page.total, error: null });
-        }
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setBrowse({
-            key: browseKey,
-            items: [],
-            total: 0,
-            error: cause instanceof Error ? cause.message : 'Could not load files',
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [browseKey, category, city, status, searchMode]);
-
-  /** Append the next page of the browsing list (infinite scroll). */
-  const loadMore = useCallback(() => {
-    if (searchMode || loading || loadingMore || items.length >= total) {
-      return;
-    }
-    setLoadingMore(true);
-    listFiles({
-      category: category ?? undefined,
-      city: city ?? undefined,
-      status: status === 'all' ? undefined : status,
-      limit: PAGE_SIZE,
-      offset: items.length,
-    })
-      .then((page) => {
-        setBrowse((current) =>
-          current && current.key === browseKey
-            ? { ...current, items: [...current.items, ...page.items], total: page.total }
-            : current,
-        );
-      })
-      .catch(() => {
-        // Leave the current page intact; the user can pull to refresh.
-      })
-      .finally(() => setLoadingMore(false));
-  }, [searchMode, loading, loadingMore, items.length, total, category, city, status, browseKey]);
+  const reload = useCallback(() => {
+    setRefreshKey((key) => key + 1);
+    void refreshQuestions();
+  }, []);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     setRefreshKey((key) => key + 1);
-    // The effects above re-run on refreshKey; give them a tick to settle.
-    setTimeout(() => setRefreshing(false), 600);
+    void refreshQuestions().finally(() => setRefreshing(false));
   }, []);
 
-  /** Open the detail for a record we already have (list rows, search hits). */
+  const openFolder = useCallback((path: string) => {
+    setFolder(path);
+  }, []);
+
   const openFile = useCallback(async (fileId: string) => {
     setSelectedId(fileId);
     setDetailLoading(true);
     try {
       setSelected(await getFile(fileId));
     } catch {
-      // Detail falls back to the list row's own data if the fetch fails.
       setSelected(null);
     } finally {
       setDetailLoading(false);
@@ -268,25 +198,29 @@ export function FilesScreen() {
     setSelected(null);
   }, []);
 
-  /** After a save/approve/reprocess: update the detail and refresh lists. */
-  const onFileChanged = useCallback((file: FileRecord) => {
-    setSelected(file);
-    setRefreshKey((key) => key + 1);
-  }, []);
+  /** After a save/answer/reprocess: update the detail and refresh lists. */
+  const onFileChanged = useCallback(
+    (file: FileRecord) => {
+      setSelected(file);
+      reload();
+    },
+    [reload],
+  );
 
   const onFileDeleted = useCallback(() => {
     closeDetail();
-    setRefreshKey((key) => key + 1);
-  }, [closeDetail]);
+    reload();
+  }, [closeDetail, reload]);
 
-  // ----- render helpers -----------------------------------------------------
+  // ----- render pieces --------------------------------------------------------
 
   const detailContent = (() => {
     if (selectedId === null) {
       return (
         <View style={styles.placeholderPane}>
+          <Icon name="document" size={32} color={theme.textSecondary} />
           <ThemedText themeColor="textSecondary" type="small">
-            Select a file to see details, corrections and search snippets.
+            Select a file to see its details.
           </ThemedText>
         </View>
       );
@@ -304,7 +238,7 @@ export function FilesScreen() {
           <ThemedText themeColor="textSecondary" type="small">
             Could not open this file.
           </ThemedText>
-          <Pressable onPress={closeDetail} hitSlop={Spacing.two} style={styles.doneLink}>
+          <Pressable onPress={closeDetail} hitSlop={Spacing.two}>
             <ThemedText type="linkPrimary">Done</ThemedText>
           </Pressable>
         </View>
@@ -321,7 +255,104 @@ export function FilesScreen() {
     );
   })();
 
-  const searchContent = (() => {
+  const visibleQuestions = showAllQuestions ? questions : questions.slice(0, QUESTIONS_PREVIEW);
+  const questionsSection =
+    questions.length > 0 ? (
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Icon name="question" size={18} color={theme.warning} />
+          <ThemedText type="smallBold" style={styles.sectionTitle}>
+            Needs your input
+          </ThemedText>
+          <View style={[styles.countBadge, { backgroundColor: theme.warningSoft }]}>
+            <ThemedText type="smallBold" style={[styles.countBadgeText, { color: theme.warning }]}>
+              {questions.length}
+            </ThemedText>
+          </View>
+        </View>
+        {visibleQuestions.map((file) => (
+          <QuestionCard key={file.id} file={file} onAnswered={() => reload()} />
+        ))}
+        {questions.length > QUESTIONS_PREVIEW ? (
+          <Pressable
+            onPress={() => setShowAllQuestions((value) => !value)}
+            hitSlop={Spacing.two}
+            style={styles.showAll}>
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              {showAllQuestions ? 'Show fewer' : `Show all ${questions.length}`}
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+    ) : null;
+
+  const browseHeader = (
+    <View style={styles.browseHeader}>
+      {questionsSection}
+      <Breadcrumbs listing={listing} folder={folder} onOpen={openFolder} />
+      {listing && listing.folders.length > 0 ? (
+        <View style={styles.folderList}>
+          {listing.folders.map((entry) => (
+            <FolderRow key={entry.path} folder={entry} onPress={() => openFolder(entry.path)} />
+          ))}
+        </View>
+      ) : null}
+      {listing && listing.files.length > 0 ? (
+        <ThemedText type="smallBold" themeColor="textSecondary" style={styles.eyebrow}>
+          {listing.files.length === 1 ? '1 FILE' : `${listing.files.length} FILES`}
+        </ThemedText>
+      ) : null}
+    </View>
+  );
+
+  const browseEmpty = (() => {
+    if (browseLoading) {
+      return (
+        <View style={styles.placeholderPane}>
+          <ActivityIndicator color={theme.textSecondary} />
+        </View>
+      );
+    }
+    if (browseError) {
+      return (
+        <View style={styles.placeholderPane}>
+          <ThemedText themeColor="textSecondary" type="small">
+            {browseError}
+          </ThemedText>
+          <Pressable onPress={reload} hitSlop={Spacing.two}>
+            <ThemedText type="linkPrimary">Try again</ThemedText>
+          </Pressable>
+        </View>
+      );
+    }
+    if (listing && listing.folders.length === 0) {
+      return (
+        <View style={styles.placeholderPane}>
+          <Icon name="folder" size={32} color={theme.textSecondary} />
+          <ThemedText themeColor="textSecondary" type="small">
+            {folder ? 'This folder is empty.' : 'No files yet — upload some from Home.'}
+          </ThemedText>
+        </View>
+      );
+    }
+    return null;
+  })();
+
+  const browseList = (
+    <FlatList
+      data={listing?.files ?? []}
+      keyExtractor={(item) => item.id}
+      contentContainerStyle={styles.listContent}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      ListHeaderComponent={browseHeader}
+      ListEmptyComponent={browseEmpty ?? undefined}
+      renderItem={({ item }) => (
+        <FileRow file={item} selected={item.id === selectedId} onPress={() => openFile(item.id)} />
+      )}
+    />
+  );
+
+  const searchList = (() => {
     if (searchLoading) {
       return (
         <View style={styles.placeholderPane}>
@@ -329,20 +360,12 @@ export function FilesScreen() {
         </View>
       );
     }
-    if (searchError) {
+    if (searchError || !hits || hits.length === 0) {
       return (
         <View style={styles.placeholderPane}>
+          <Icon name="search" size={32} color={theme.textSecondary} />
           <ThemedText themeColor="textSecondary" type="small">
-            {searchError}
-          </ThemedText>
-        </View>
-      );
-    }
-    if (!hits || hits.length === 0) {
-      return (
-        <View style={styles.placeholderPane}>
-          <ThemedText themeColor="textSecondary" type="small">
-            No files match “{debouncedQuery}”.
+            {searchError ?? `No files match “${debouncedQuery}”.`}
           </ThemedText>
         </View>
       );
@@ -352,6 +375,7 @@ export function FilesScreen() {
         data={hits}
         keyExtractor={(hit) => hit.file_id}
         contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => (
           <SearchResultRow
             hit={item}
@@ -364,120 +388,32 @@ export function FilesScreen() {
     );
   })();
 
-  const browseContent = (() => {
-    if (loading) {
-      return (
-        <View style={styles.placeholderPane}>
-          <ActivityIndicator color={theme.textSecondary} />
-        </View>
-      );
-    }
-    if (error) {
-      return (
-        <View style={styles.placeholderPane}>
-          <ThemedText themeColor="textSecondary" type="small">
-            {error}
-          </ThemedText>
-          <Pressable onPress={onRefresh} hitSlop={Spacing.two} style={styles.doneLink}>
-            <ThemedText type="linkPrimary">Try again</ThemedText>
-          </Pressable>
-        </View>
-      );
-    }
-    if (items.length === 0) {
-      return (
-        <View style={styles.placeholderPane}>
-          <ThemedText themeColor="textSecondary" type="small">
-            {category || city || status !== 'all'
-              ? 'No files match these filters.'
-              : 'No files yet — upload some from Home.'}
-          </ThemedText>
-        </View>
-      );
-    }
-    return (
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        onEndReached={loadMore}
-        onEndReachedThreshold={0.4}
-        ListFooterComponent={
-          loadingMore ? (
-            <View style={styles.footer}>
-              <ActivityIndicator color={theme.textSecondary} />
-            </View>
-          ) : undefined
-        }
-        renderItem={({ item }) => (
-          <FileRow file={item} selected={item.id === selectedId} onPress={() => openFile(item.id)} />
-        )}
-      />
-    );
-  })();
-
-  const listContent = searchMode ? searchContent : browseContent;
+  const listContent = searchMode ? searchList : browseList;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
         <View style={styles.header}>
-          <ThemedText type="title">Files</ThemedText>
-          {!searchMode && (
-            <ThemedText themeColor="textSecondary" type="small">
-              {total} {total === 1 ? 'file' : 'files'}
-            </ThemedText>
-          )}
+          <ThemedText type="subtitle">Files</ThemedText>
         </View>
 
-        <ThemedView type="backgroundElement" style={styles.searchBar}>
+        <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
+          <Icon name="search" size={18} color={theme.textSecondary} />
           <TextInput
             value={query}
             onChangeText={setQuery}
             placeholder="Search receipts and documents…"
             placeholderTextColor={theme.textSecondary}
-            style={styles.searchInput}
+            style={[styles.searchInput, { color: theme.text }]}
             autoCorrect={false}
             returnKeyType="search"
           />
-        </ThemedView>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.chipStrip}
-          contentContainerStyle={styles.chipStripContent}
-        >
-          {STATUS_CHIPS.map((chip) => (
-            <Chip
-              key={chip.value}
-              label={chip.label}
-              active={status === chip.value}
-              onPress={() => setStatus(chip.value)}
-            />
-          ))}
-          {facets.categories.map((bucket) => (
-            <Chip
-              key={`cat-${bucket.value}`}
-              label={`${bucket.value} (${bucket.count})`}
-              active={category === bucket.value}
-              onPress={() =>
-                setCategory((current) => (current === bucket.value ? null : bucket.value))
-              }
-            />
-          ))}
-          {facets.cities.map((bucket) => (
-            <Chip
-              key={`city-${bucket.value}`}
-              label={`${bucket.value} (${bucket.count})`}
-              active={city === bucket.value}
-              onPress={() =>
-                setCity((current) => (current === bucket.value ? null : bucket.value))
-              }
-            />
-          ))}
-        </ScrollView>
+          {query ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={Spacing.two}>
+              <Icon name="close" size={16} color={theme.textSecondary} />
+            </Pressable>
+          ) : null}
+        </View>
 
         {isWide ? (
           <View style={styles.splitRow}>
@@ -485,13 +421,13 @@ export function FilesScreen() {
             <View style={styles.detailPane}>{detailContent}</View>
           </View>
         ) : (
-          <View style={styles.listPaneFull}>{listContent}</View>
+          <View style={styles.listPane}>{listContent}</View>
         )}
 
         {!isWide && selectedId !== null && (
           <Modal visible animationType="slide" onRequestClose={closeDetail}>
-            <SafeAreaView style={styles.safe} edges={['top']}>
-              <View style={styles.container}>{detailContent}</View>
+            <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top']}>
+              {detailContent}
             </SafeAreaView>
           </Modal>
         )}
@@ -500,26 +436,119 @@ export function FilesScreen() {
   );
 }
 
-/** Pill-shaped filter chip (status, category or city). */
-function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+/** "All files › bills › restaurant", each level tappable. */
+function Breadcrumbs({
+  listing,
+  folder,
+  onOpen,
+}: {
+  listing: BrowseResult | null;
+  folder: string;
+  onOpen: (path: string) => void;
+}) {
   const theme = useTheme();
+  const crumbs = listing?.path === folder ? listing.breadcrumbs : [];
+  const levels = [{ label: 'All files', path: '' }, ...crumbs];
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.crumbs}>
+      {levels.map((crumb, index) => {
+        const last = index === levels.length - 1;
+        return (
+          <View key={crumb.path || 'root'} style={styles.crumb}>
+            {index > 0 ? <Icon name="chevron" size={14} color={theme.textSecondary} /> : null}
+            <Pressable
+              onPress={() => onOpen(crumb.path)}
+              disabled={last}
+              hitSlop={Spacing.one}
+              style={[
+                styles.crumbPill,
+                { backgroundColor: last ? theme.backgroundSelected : 'transparent' },
+              ]}>
+              <ThemedText type={last ? 'smallBold' : 'small'} themeColor={last ? 'text' : 'textSecondary'}>
+                {crumb.label}
+              </ThemedText>
+            </Pressable>
+          </View>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+const FOLDER_ICONS: Record<FolderKind, IconName> = {
+  category: 'folder',
+  subcategory: 'folder',
+  city: 'location',
+  inbox: 'inbox',
+  folder: 'folder',
+};
+
+function FolderRow({ folder, onPress }: { folder: Folder; onPress: () => void }) {
+  const theme = useTheme();
+  const tint =
+    folder.kind === 'inbox'
+      ? theme.warning
+      : folder.kind === 'city'
+        ? theme.success
+        : theme.accent;
+  const tintSoft =
+    folder.kind === 'inbox'
+      ? theme.warningSoft
+      : folder.kind === 'city'
+        ? theme.successSoft
+        : theme.accentSoft;
+  const subtitle =
+    folder.kind === 'inbox'
+      ? 'Waiting for input, processing or failed'
+      : (folder.description ?? (folder.kind === 'city' ? 'Location' : null));
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
-        styles.chip,
-        { backgroundColor: active ? theme.backgroundSelected : theme.backgroundElement },
-        pressed && { opacity: 0.7 },
-      ]}
-    >
-      <ThemedText type="small" themeColor={active ? 'text' : 'textSecondary'}>
-        {label}
+        styles.row,
+        { backgroundColor: theme.backgroundElement },
+        pressed && styles.pressed,
+      ]}>
+      <View style={[styles.folderIcon, { backgroundColor: tintSoft }]}>
+        <Icon name={FOLDER_ICONS[folder.kind]} size={20} color={tint} />
+      </View>
+      <View style={styles.rowBody}>
+        <ThemedText type="smallBold" numberOfLines={1}>
+          {folder.label}
+        </ThemedText>
+        {subtitle ? (
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+            {subtitle}
+          </ThemedText>
+        ) : null}
+      </View>
+      <ThemedText type="small" themeColor="textSecondary">
+        {folder.file_count}
       </ThemedText>
+      <Icon name="chevron" size={16} color={theme.textSecondary} />
     </Pressable>
   );
 }
 
-/** One row of the browsing list: thumbnail, name, meta line, status dot. */
+function StatusIcon({ status }: { status: FileRecord['status'] }) {
+  const theme = useTheme();
+  switch (status) {
+    case 'needs_review':
+      return <Icon name="question" size={18} color={theme.warning} />;
+    case 'failed':
+      return <Icon name="error" size={18} color={theme.danger} />;
+    case 'pending':
+    case 'processing':
+      return <Icon name="waiting" size={18} color={theme.textSecondary} />;
+    default:
+      return null;
+  }
+}
+
+/** One file: thumbnail, name, what was extracted, status when not filed. */
 function FileRow({
   file,
   selected,
@@ -531,46 +560,36 @@ function FileRow({
 }) {
   const theme = useTheme();
   const isImage = file.mime_type.startsWith('image/');
-  const meta = [file.category, file.location_city, file.document_date]
-    .filter((value): value is string => Boolean(value))
-    .join(' · ');
+  const meta = fileMetaLine(file);
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
         { backgroundColor: selected ? theme.backgroundSelected : theme.backgroundElement },
-        pressed && { opacity: 0.7 },
-      ]}
-    >
+        pressed && styles.pressed,
+      ]}>
       {isImage ? (
         <Image
-          source={{ uri: fileContentUrl(file.id) }}
+          source={{ uri: fileContentUrl(file) }}
           style={styles.thumbnail}
           contentFit="cover"
           transition={150}
         />
       ) : (
         <View style={[styles.thumbnail, styles.thumbnailFallback, { backgroundColor: theme.background }]}>
-          <ThemedText themeColor="textSecondary" type="smallBold">
-            {(file.mime_type.split('/')[1] ?? 'file').slice(0, 4).toUpperCase()}
-          </ThemedText>
+          <Icon name="document" size={20} color={theme.textSecondary} />
         </View>
       )}
       <View style={styles.rowBody}>
         <ThemedText type="smallBold" numberOfLines={1}>
-          {file.original_filename}
+          {file.merchant ?? file.original_filename}
         </ThemedText>
         <ThemedText themeColor="textSecondary" type="small" numberOfLines={1}>
-          {meta || 'Uncategorized'}
+          {meta || file.original_filename}
         </ThemedText>
       </View>
-      <View
-        style={[
-          styles.statusDot,
-          { backgroundColor: STATUS_COLORS[file.status] ?? theme.textSecondary },
-        ]}
-      />
+      <StatusIcon status={file.status} />
     </Pressable>
   );
 }
@@ -589,7 +608,7 @@ function SearchResultRow({
 }) {
   const theme = useTheme();
   const segments = useHighlightedSegments(hit.snippet, query);
-  const meta = [hit.category, hit.city, hit.document_date]
+  const meta = [hit.category?.split('/').join(' › '), hit.city, hit.document_date]
     .filter((value): value is string => Boolean(value))
     .join(' · ');
   return (
@@ -597,13 +616,13 @@ function SearchResultRow({
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
+        styles.searchRow,
         { backgroundColor: selected ? theme.backgroundSelected : theme.backgroundElement },
-        pressed && { opacity: 0.7 },
-      ]}
-    >
+        pressed && styles.pressed,
+      ]}>
       <View style={styles.rowBody}>
         <ThemedText type="smallBold" numberOfLines={1}>
-          {hit.filename}
+          {hit.merchant ?? hit.filename}
         </ThemedText>
         <ThemedText themeColor="textSecondary" type="small" numberOfLines={1}>
           {meta || 'Uncategorized'}
@@ -613,8 +632,7 @@ function SearchResultRow({
             <ThemedText
               key={index}
               type={segment.match ? 'smallBold' : 'small'}
-              themeColor={segment.match ? 'text' : 'textSecondary'}
-            >
+              themeColor={segment.match ? 'text' : 'textSecondary'}>
               {segment.text}
             </ThemedText>
           ))}
@@ -628,27 +646,49 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { flex: 1, paddingHorizontal: Spacing.three },
   header: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
     paddingTop: Spacing.three,
     paddingBottom: Spacing.two,
+    paddingHorizontal: Spacing.one,
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 12,
+    gap: Spacing.two,
+    borderRadius: Radius.medium,
     paddingHorizontal: Spacing.three,
-    marginBottom: Spacing.two,
+    marginBottom: Spacing.three,
   },
-  searchInput: { flex: 1, paddingVertical: Spacing.two, fontSize: 16 },
-  chipStrip: { flexGrow: 0, marginBottom: Spacing.two },
-  chipStripContent: { gap: Spacing.two, paddingRight: Spacing.three },
+  searchInput: { flex: 1, paddingVertical: Spacing.two + 2, fontSize: 16 },
   splitRow: { flex: 1, flexDirection: 'row', gap: Spacing.three },
   listPane: { flex: 1 },
   detailPane: { flex: 1 },
-  listPaneFull: { flex: 1 },
-  listContent: { paddingBottom: Spacing.five },
+  listContent: { paddingBottom: Spacing.six + Spacing.five, gap: Spacing.two },
+  browseHeader: { gap: Spacing.three, marginBottom: Spacing.one },
+  section: { gap: Spacing.three },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.one,
+  },
+  sectionTitle: { flex: 1 },
+  countBadge: {
+    minWidth: 24,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.two,
+    alignItems: 'center',
+  },
+  countBadgeText: { fontSize: 13 },
+  showAll: { alignSelf: 'center', paddingVertical: Spacing.one },
+  crumbs: { alignItems: 'center', gap: Spacing.one },
+  crumb: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  crumbPill: {
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one,
+  },
+  folderList: { gap: Spacing.two },
+  eyebrow: { fontSize: 12, letterSpacing: 0.8, paddingHorizontal: Spacing.one },
   placeholderPane: {
     flex: 1,
     alignItems: 'center',
@@ -656,24 +696,24 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingVertical: Spacing.five,
   },
-  footer: { paddingVertical: Spacing.three, alignItems: 'center' },
-  doneLink: { marginTop: Spacing.two },
-  chip: {
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    borderRadius: 999,
-  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: Spacing.two,
+    paddingVertical: Spacing.two + 2,
     paddingHorizontal: Spacing.three,
-    borderRadius: 12,
+    borderRadius: Radius.medium,
     gap: Spacing.three,
-    marginBottom: Spacing.two,
   },
-  thumbnail: { width: 44, height: 44, borderRadius: 8 },
+  searchRow: { alignItems: 'flex-start' },
+  folderIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.small + 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbnail: { width: 44, height: 44, borderRadius: Radius.small },
   thumbnailFallback: { alignItems: 'center', justifyContent: 'center' },
-  rowBody: { flex: 1, gap: Spacing.one },
-  statusDot: { width: 10, height: 10, borderRadius: 5 },
+  rowBody: { flex: 1, gap: Spacing.half },
+  pressed: { opacity: 0.7 },
 });

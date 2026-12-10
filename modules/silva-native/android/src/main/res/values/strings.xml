@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="silva_tile_label">Silva voice</string>
+  <string name="silva_shortcut_voice">Talk to Silva</string>
+  <string name="silva_action_done">Done</string>
+  <string name="silva_action_snooze">Snooze 1h</string>
+</resources>

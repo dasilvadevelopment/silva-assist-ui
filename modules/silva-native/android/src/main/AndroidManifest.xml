@@ -1,0 +1,50 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.INTERNET" />
+
+  <application>
+    <!-- Receives UnifiedPush events (new endpoint, messages) from the distributor app. -->
+    <service
+      android:name="expo.modules.silvanative.SilvaPushService"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+      </intent-filter>
+    </service>
+
+    <!-- "Done" / "Snooze 1h" buttons on todo reminders. -->
+    <receiver
+      android:name="expo.modules.silvanative.SilvaActionReceiver"
+      android:exported="false" />
+
+    <!-- Makes Silva selectable as the default digital assistant app
+         (Settings → Apps → Default apps → Digital assistant app). Holding the
+         side button then starts this activity, which opens silva://voice. -->
+    <activity
+      android:name="expo.modules.silvanative.SilvaAssistActivity"
+      android:excludeFromRecents="true"
+      android:exported="true"
+      android:label="Silva"
+      android:noHistory="true"
+      android:showWhenLocked="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.intent.action.ASSIST" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+
+    <!-- Quick Settings tile "Silva voice". -->
+    <service
+      android:name="expo.modules.silvanative.SilvaTileService"
+      android:exported="true"
+      android:icon="@drawable/silva_ic_mic"
+      android:label="@string/silva_tile_label"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

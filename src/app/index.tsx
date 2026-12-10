@@ -1,27 +1,36 @@
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Icon } from '@/components/icon';
+import { BriefingCard, SpendingCard } from '@/components/insight-cards';
+import { SuggestionsList } from '@/components/suggestions-list';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { UploadCard } from '@/components/upload-card';
-import { Spacing } from '@/constants/theme';
-import { API_BASE_URL, getHealth, type HealthResponse } from '@/lib/api';
+import { Radius, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { API_BASE_URL, getHealth } from '@/lib/api';
+import { useOpenQuestions } from '@/lib/questions-store';
 
 type ConnectionState =
   | { phase: 'loading' }
-  | { phase: 'connected'; health: HealthResponse }
+  | { phase: 'connected' }
   | { phase: 'error'; message: string };
 
 export default function HomeScreen() {
+  const theme = useTheme();
   const [state, setState] = useState<ConnectionState>({ phase: 'loading' });
+  const [showDetails, setShowDetails] = useState(false);
+  const { files: openQuestions } = useOpenQuestions();
 
   const checkHealth = useCallback(() => {
     // setState happens inside the promise callbacks (never synchronously
     // in the caller), which keeps react-hooks/set-state-in-effect happy
     // when this is invoked from the mount effect below.
     getHealth().then(
-      (health) => setState({ phase: 'connected', health }),
+      () => setState({ phase: 'connected' }),
       (error: unknown) =>
         setState({
           phase: 'error',
@@ -31,72 +40,97 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
-    // The initial state is already 'loading'.
     checkHealth();
   }, [checkHealth]);
 
+  const statusColor = {
+    loading: theme.warning,
+    connected: theme.success,
+    error: theme.danger,
+  }[state.phase];
+  const statusText = {
+    loading: 'Connecting…',
+    connected: 'Connected',
+    error: 'Offline',
+  }[state.phase];
+
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ScrollView contentContainerStyle={styles.scrollContent}>
-          <ThemedText type="title" style={styles.title}>
-            Silva Assist
-          </ThemedText>
-
-          <ThemedView type="backgroundElement" style={styles.statusCard}>
-            <ThemedView style={styles.statusRow}>
-              <ThemedView style={[styles.dot, { backgroundColor: DOT_COLORS[state.phase] }]} />
-              <ThemedText type="smallBold">
-                {state.phase === 'loading' && 'Checking API status…'}
-                {state.phase === 'connected' && 'API is healthy'}
-                {state.phase === 'error' && 'API unreachable'}
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled">
+          <View style={styles.header}>
+            <View style={styles.headerText}>
+              <ThemedText type="subtitle">Silva</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                Snap it, drop it — it gets filed.
               </ThemedText>
-            </ThemedView>
-
-            {state.phase === 'connected' ? (
-              <>
-                <ThemedText type="small">Service: {state.health.service}</ThemedText>
-                <ThemedText type="small">Status: {state.health.status}</ThemedText>
-              </>
-            ) : state.phase === 'error' ? (
-              <ThemedText type="small" style={styles.message}>
-                {state.message}
-              </ThemedText>
-            ) : null}
-
-            <ThemedText type="code" style={styles.apiUrl}>
-              {API_BASE_URL}
-            </ThemedText>
-
+            </View>
             <Pressable
               onPress={() => {
+                setShowDetails((value) => !value);
                 setState({ phase: 'loading' });
                 checkHealth();
               }}
-              style={({ pressed }) => [styles.refresh, pressed && styles.refreshPressed]}
-              hitSlop={Spacing.one}
-            >
-              <ThemedText type="link">Check again</ThemedText>
+              hitSlop={Spacing.two}
+              style={({ pressed }) => [
+                styles.statusPill,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.pressed,
+              ]}>
+              <View style={[styles.dot, { backgroundColor: statusColor }]} />
+              <ThemedText type="small">{statusText}</ThemedText>
             </Pressable>
-          </ThemedView>
+          </View>
+
+          {state.phase === 'error' || showDetails ? (
+            <View style={[styles.statusDetails, { backgroundColor: theme.backgroundElement }]}>
+              <ThemedText type="code" themeColor="textSecondary">
+                {API_BASE_URL}
+              </ThemedText>
+              {state.phase === 'error' ? (
+                <ThemedText type="small" style={{ color: theme.danger }}>
+                  {state.message}
+                </ThemedText>
+              ) : null}
+            </View>
+          ) : null}
+
+          {openQuestions.length > 0 ? (
+            <Pressable
+              onPress={() => router.navigate('/files')}
+              style={({ pressed }) => [
+                styles.banner,
+                { backgroundColor: theme.warningSoft },
+                pressed && styles.pressed,
+              ]}>
+              <Icon name="question" size={20} color={theme.warning} />
+              <ThemedText type="smallBold" style={[styles.bannerText, { color: theme.text }]}>
+                {openQuestions.length === 1
+                  ? '1 file is waiting for your input'
+                  : `${openQuestions.length} files are waiting for your input`}
+              </ThemedText>
+              <Icon name="chevron" size={16} color={theme.textSecondary} />
+            </Pressable>
+          ) : null}
+
+          <BriefingCard />
+
+          <SuggestionsList />
 
           <UploadCard />
+
+          <SpendingCard />
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
-const DOT_COLORS = {
-  loading: '#f59e0b',
-  connected: '#22c55e',
-  error: '#ef4444',
-} as const;
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
   },
   safeArea: {
     flex: 1,
@@ -105,43 +139,52 @@ const styles = StyleSheet.create({
     maxWidth: 640,
   },
   scrollContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    gap: Spacing.five,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.five,
-  },
-  title: {
-    textAlign: 'center',
-  },
-  statusCard: {
-    alignItems: 'center',
     gap: Spacing.three,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.five,
-    borderRadius: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.six + Spacing.five,
   },
-  statusRow: {
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.one,
+    paddingBottom: Spacing.one,
+  },
+  headerText: {
+    flex: 1,
+  },
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+    borderRadius: Radius.pill,
   },
   dot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
-  message: {
-    textAlign: 'center',
+  statusDetails: {
+    borderRadius: Radius.medium,
+    padding: Spacing.three,
+    gap: Spacing.one,
   },
-  apiUrl: {
+  banner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderRadius: Radius.medium,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
+  },
+  bannerText: {
+    flex: 1,
+  },
+  pressed: {
     opacity: 0.7,
-  },
-  refresh: {
-    paddingVertical: Spacing.one,
-    paddingHorizontal: Spacing.two,
-  },
-  refreshPressed: {
-    opacity: 0.6,
   },
 });

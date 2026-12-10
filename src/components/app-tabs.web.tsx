@@ -9,13 +9,15 @@ import {
 import { SymbolView } from 'expo-symbols';
 import { Pressable, type PressableProps, useColorScheme, View, StyleSheet } from 'react-native';
 
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
+import { useOpenQuestions } from '@/lib/questions-store';
 
 import { ExternalLink } from './external-link';
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
 
 export default function AppTabs() {
+  const openQuestions = useOpenQuestions().files.length;
   return (
     <Tabs>
       <TabSlot style={{ height: '100%' }} />
@@ -28,10 +30,13 @@ export default function AppTabs() {
             <TabButton>Chat</TabButton>
           </TabTrigger>
           <TabTrigger name="files" href="/files" asChild>
-            <TabButton>Files</TabButton>
+            <TabButton badge={openQuestions}>Files</TabButton>
           </TabTrigger>
-          <TabTrigger name="explore" href="/explore" asChild>
-            <TabButton>Explore</TabButton>
+          <TabTrigger name="plan" href="/plan" asChild>
+            <TabButton>Plan</TabButton>
+          </TabTrigger>
+          <TabTrigger name="settings" href="/settings" asChild>
+            <TabButton>Settings</TabButton>
           </TabTrigger>
         </CustomTabList>
       </TabList>
@@ -39,7 +44,14 @@ export default function AppTabs() {
   );
 }
 
-export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps) {
+export function TabButton({
+  children,
+  isFocused,
+  badge = 0,
+  ...props
+}: TabTriggerSlotProps & { badge?: number }) {
+  const scheme = useColorScheme();
+  const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   return (
     <Pressable {...(props as PressableProps)} style={({ pressed }) => pressed && styles.pressed}>
       <ThemedView
@@ -48,6 +60,13 @@ export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps
         <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
           {children}
         </ThemedText>
+        {badge > 0 ? (
+          <View style={[styles.badge, { backgroundColor: colors.warning }]}>
+            <ThemedText type="smallBold" style={styles.badgeText}>
+              {badge}
+            </ThemedText>
+          </View>
+        ) : null}
       </ThemedView>
     </Pressable>
   );
@@ -61,7 +80,7 @@ export function CustomTabList(props: TabListProps) {
     <View {...props} style={styles.tabListContainer}>
       <ThemedView type="backgroundElement" style={styles.innerContainer}>
         <ThemedText type="smallBold" style={styles.brandText}>
-          Expo Starter
+          Silva
         </ThemedText>
 
         {props.children}
@@ -107,9 +126,25 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   tabButtonView: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
     paddingVertical: Spacing.one,
     paddingHorizontal: Spacing.three,
     borderRadius: Spacing.three,
+  },
+  badge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    color: '#ffffff',
+    fontSize: 11,
+    lineHeight: 14,
   },
   externalPressable: {
     flexDirection: 'row',
