@@ -19,7 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
 
 import { ActionCard } from '@/components/action-card';
-import { ChatList } from '@/components/chat-list';
+import { ChatMenu } from '@/components/chat-menu';
 import { FileDetail } from '@/components/file-detail';
 import { Icon, type IconName } from '@/components/icon';
 import { MicButton, RecordingHint } from '@/components/mic-button';
@@ -40,6 +40,7 @@ import {
   useSpeaking,
   useVoiceRecorder,
 } from '@/hooks/use-voice';
+import { useOpenQuestions } from '@/lib/questions-store';
 import { getLLMModels } from '@/lib/api';
 import {
   addUploadNote,
@@ -102,6 +103,7 @@ function fromStored(chat: StoredChat, nextId: () => number): ChatMessage[] {
 }
 
 export default function ChatScreen() {
+  const openQuestions = useOpenQuestions().files.length;
   const theme = useTheme();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -602,7 +604,7 @@ export default function ChatScreen() {
         <SafeAreaView style={styles.safeAreaRow}>
           {wide ? (
             <ThemedView type="backgroundElement" style={styles.sidePanel}>
-              <ChatList
+              <ChatMenu
                 activeId={chatId}
                 refreshKey={listRefresh}
                 onOpen={(id) => void openChat(id)}
@@ -617,9 +619,12 @@ export default function ChatScreen() {
                 <Pressable
                   onPress={() => setListOpen(true)}
                   hitSlop={Spacing.two}
-                  accessibilityLabel="Saved chats"
+                  accessibilityLabel="Menu: chats and files"
                   style={({ pressed }) => [styles.headerIcon, pressed && styles.pressed]}>
-                  <Icon name="history" size={22} color={theme.text} />
+                  <Icon name="menu" size={22} color={theme.text} />
+                  {openQuestions > 0 ? (
+                    <View style={[styles.menuDot, { backgroundColor: theme.warning }]} />
+                  ) : null}
                 </Pressable>
               )}
               <ThemedText type="subtitle" numberOfLines={1} style={styles.headerTitle}>
@@ -984,28 +989,37 @@ export default function ChatScreen() {
 
             <Modal
               visible={listOpen && !wide}
-              animationType="slide"
+              transparent
+              animationType="fade"
               onRequestClose={() => setListOpen(false)}>
-              <ThemedView style={styles.flex}>
-                <SafeAreaView style={styles.flex}>
-                  <View style={styles.listHeader}>
-                    <ThemedText type="subtitle">Chats</ThemedText>
-                    <Pressable
-                      onPress={() => setListOpen(false)}
-                      hitSlop={Spacing.two}
-                      accessibilityLabel="Close">
-                      <Icon name="close" size={22} color={theme.text} />
-                    </Pressable>
-                  </View>
-                  <ChatList
-                    activeId={chatId}
-                    refreshKey={listRefresh}
-                    onOpen={(id) => void openChat(id)}
-                    onNew={newChat}
-                    onDeleted={(id) => id === chatIdRef.current && newChat()}
-                  />
-                </SafeAreaView>
-              </ThemedView>
+              <View style={styles.drawerRow}>
+                <ThemedView style={styles.drawer}>
+                  <SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left']}>
+                    <View style={styles.listHeader}>
+                      <ThemedText type="subtitle">Silva</ThemedText>
+                      <Pressable
+                        onPress={() => setListOpen(false)}
+                        hitSlop={Spacing.two}
+                        accessibilityLabel="Close">
+                        <Icon name="close" size={22} color={theme.text} />
+                      </Pressable>
+                    </View>
+                    <ChatMenu
+                      activeId={chatId}
+                      refreshKey={listRefresh}
+                      onOpen={(id) => void openChat(id)}
+                      onNew={newChat}
+                      onDeleted={(id) => id === chatIdRef.current && newChat()}
+                      onNavigate={() => setListOpen(false)}
+                    />
+                  </SafeAreaView>
+                </ThemedView>
+                <Pressable
+                  style={styles.drawerBackdrop}
+                  onPress={() => setListOpen(false)}
+                  accessibilityLabel="Close menu"
+                />
+              </View>
             </Modal>
           </View>
         </SafeAreaView>
@@ -1034,6 +1048,10 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     maxWidth: 720,
   },
+  drawerRow: { flex: 1, flexDirection: 'row' },
+  drawer: { width: '82%', maxWidth: 340, height: '100%' },
+  drawerBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
+  menuDot: { position: 'absolute', top: 2, right: 2, width: 8, height: 8, borderRadius: 4 },
   listHeader: {
     flexDirection: 'row',
     alignItems: 'center',

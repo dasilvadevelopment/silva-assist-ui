@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { HealthTodayCard } from '@/components/health-today-card';
 import { Icon } from '@/components/icon';
 import { BriefingCard, SpendingCard } from '@/components/insight-cards';
 import { SuggestionsList } from '@/components/suggestions-list';
@@ -116,6 +117,8 @@ export default function HomeScreen() {
           ) : null}
 
           <BriefingCard />
+
+          <HealthTodayCard />
 
           <SuggestionsList />
 

@@ -78,7 +78,15 @@ function useHighlightedSegments(text: string, query: string) {
  * hybrid search, and a detail panel (side-by-side on wide screens,
  * slide-over on phones).
  */
-export function FilesScreen() {
+export function FilesScreen({
+  onBack,
+  focusSearch = false,
+}: {
+  /** Shows a back arrow (Files is opened from the chat's menu). */
+  onBack?: () => void;
+  /** Opens with the keyboard in the search box ("Search files"). */
+  focusSearch?: boolean;
+} = {}) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const isWide = width >= 900;
@@ -391,9 +399,14 @@ export function FilesScreen() {
   const listContent = searchMode ? searchList : browseList;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.container}>
-        <View style={styles.header}>
+        <View style={[styles.header, styles.headerRow]}>
+          {onBack ? (
+            <Pressable onPress={onBack} hitSlop={Spacing.two} accessibilityLabel="Back">
+              <Icon name="back" size={22} color={theme.text} />
+            </Pressable>
+          ) : null}
           <ThemedText type="subtitle">Files</ThemedText>
         </View>
 
@@ -406,6 +419,7 @@ export function FilesScreen() {
             placeholderTextColor={theme.textSecondary}
             style={[styles.searchInput, { color: theme.text }]}
             autoCorrect={false}
+            autoFocus={focusSearch}
             returnKeyType="search"
           />
           {query ? (
@@ -649,6 +663,11 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.three,
     paddingBottom: Spacing.two,
     paddingHorizontal: Spacing.one,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
   },
   searchBar: {
     flexDirection: 'row',

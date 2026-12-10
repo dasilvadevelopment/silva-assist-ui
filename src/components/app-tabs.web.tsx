@@ -27,13 +27,13 @@ export default function AppTabs() {
             <TabButton>Home</TabButton>
           </TabTrigger>
           <TabTrigger name="chat" href="/chat" asChild>
-            <TabButton>Chat</TabButton>
-          </TabTrigger>
-          <TabTrigger name="files" href="/files" asChild>
-            <TabButton badge={openQuestions}>Files</TabButton>
+            <TabButton badge={openQuestions}>Chat</TabButton>
           </TabTrigger>
           <TabTrigger name="plan" href="/plan" asChild>
             <TabButton>Plan</TabButton>
+          </TabTrigger>
+          <TabTrigger name="health" href="/health" asChild>
+            <TabButton>Health</TabButton>
           </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
             <TabButton>Settings</TabButton>

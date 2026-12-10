@@ -221,10 +221,15 @@ Test the app on your phone over Tailscale (no shared Wi-Fi needed — the phone 
 
 ## Project structure
 
-- `src/app/` — screens and routing (expo-router)
+- `src/app/(tabs)/` — the tabs: Home, Chat (menu with chats, files and file
+  search), Plan (todos + agenda), Health (Training + Food), Settings
+- `src/app/files.tsx` — Files, opened from the chat's menu
+- `src/components/training-screen.tsx`, `food-screen.tsx` — Health panes
+  (quick set entry, PRs, programs; food log, barcode scan, label photo)
+- `src/lib/health-api.ts` — food, weight and training API calls
 - `src/lib/api.ts` — API base URL + typed API calls
 - `src/lib/files-api.ts` — file upload, browse, answer and search calls
-- `src/lib/questions-store.ts` — app-wide open questions (Files tab badge)
+- `src/lib/questions-store.ts` — app-wide open questions (badge on Chat and its Files menu)
 - `src/hooks/use-batch-upload.ts` — multi-pick, camera tray, parallel uploads
 - `src/hooks/use-voice.ts` — recording (hold to talk / hands-free) and reading aloud
 - `src/lib/push.ts` — UnifiedPush registration with the API

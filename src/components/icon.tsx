@@ -47,6 +47,18 @@ const ICONS = {
   sun: { ios: 'sun.max.fill', android: 'wb_sunny', web: 'wb_sunny' },
   circle: { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' },
   stop: { ios: 'stop.fill', android: 'stop', web: 'stop' },
+  menu: { ios: 'line.3.horizontal', android: 'menu', web: 'menu' },
+  back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
+  heart: { ios: 'heart.fill', android: 'favorite', web: 'favorite' },
+  dumbbell: { ios: 'dumbbell.fill', android: 'fitness_center', web: 'fitness_center' },
+  food: { ios: 'fork.knife', android: 'restaurant', web: 'restaurant' },
+  barcode: { ios: 'barcode.viewfinder', android: 'barcode_scanner', web: 'barcode_scanner' },
+  water: { ios: 'drop.fill', android: 'water_drop', web: 'water_drop' },
+  scale: { ios: 'scalemass.fill', android: 'monitor_weight', web: 'monitor_weight' },
+  trophy: { ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' },
+  bolt: { ios: 'bolt.fill', android: 'bolt', web: 'bolt' },
+  chevronLeft: { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' },
+  target: { ios: 'target', android: 'track_changes', web: 'track_changes' },
 } as const satisfies Record<string, SymbolName>;
 
 export type IconName = keyof typeof ICONS;

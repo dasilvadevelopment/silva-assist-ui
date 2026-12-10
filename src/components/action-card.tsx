@@ -43,7 +43,15 @@ const TOOL_ICONS: Record<string, IconName> = {
 };
 
 /** Changes that can't be undone: a red "Delete" button instead of "Confirm". */
-const DESTRUCTIVE = new Set(['delete_files', 'delete_folder']);
+const DESTRUCTIVE = new Set([
+  'delete_files',
+  'delete_folder',
+  'delete_food_entry',
+  'delete_saved_meal',
+  'delete_set',
+  'delete_workout',
+  'delete_program',
+]);
 
 /** Arguments the Edit form can change (plain text and numbers). */
 function editableFields(args: Record<string, unknown>): string[] {
