@@ -1,17 +1,15 @@
-import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
+import { requireOptionalNativeModule } from 'expo';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   Button,
@@ -65,6 +63,19 @@ import {
   type Targets,
   type WeighIn,
 } from '@/lib/health-api';
+
+type ScannerProps = { onScanned: (code: string) => void; onClose: () => void };
+
+/**
+ * The barcode scanner needs expo-camera's native code, which only builds
+ * made after it was added have. Older builds get a message instead of a crash.
+ */
+const BarcodeScanner: ((props: ScannerProps) => React.ReactElement) | null =
+  requireOptionalNativeModule('ExpoCamera') !== null
+    ? // eslint-disable-next-line @typescript-eslint/no-require-imports
+      (require('@/components/barcode-scanner') as typeof import('@/components/barcode-scanner'))
+        .BarcodeScanner
+    : null;
 
 const MACROS: Nutrient[] = ['protein', 'carbs', 'fat', 'fiber'];
 const LABEL_EXTRA: Nutrient[] = ['sugar', 'sat_fat', 'salt'];
@@ -443,7 +454,7 @@ function AddFoodSheet({
     }
   };
 
-  if (step.kind === 'scan') {
+  if (step.kind === 'scan' && BarcodeScanner) {
     return <BarcodeScanner onScanned={(code) => void scanned(code)} onClose={() => setStep({ kind: 'search' })} />;
   }
 
@@ -456,7 +467,11 @@ function AddFoodSheet({
           meal={meal}
           day={day}
           onPick={(food) => setStep({ kind: 'amount', food })}
-          onScan={() => setStep({ kind: 'scan' })}
+          onScan={() =>
+            BarcodeScanner
+              ? setStep({ kind: 'scan' })
+              : setError('Barcode scanning needs a newer app build (with the camera). Use a label photo for now.')
+          }
           onLabel={() => void photographLabel()}
           onManual={() => setStep({ kind: 'form', draft: { name: '', unit: 'g', source: 'manual' } })}
           onLogged={onLogged}
@@ -464,14 +479,14 @@ function AddFoodSheet({
         />
       ) : step.kind === 'amount' ? (
         <AmountStep food={step.food} meal={meal} day={day} onLogged={onLogged} onBack={() => setStep({ kind: 'search' })} />
-      ) : (
+      ) : step.kind === 'form' ? (
         <FoodForm
           draft={step.draft}
           note={step.note}
           onSaved={(food) => setStep({ kind: 'amount', food })}
           onBack={() => setStep({ kind: 'search' })}
         />
-      )}
+      ) : null}
     </Sheet>
   );
 }
@@ -851,55 +866,6 @@ function FoodForm({
   );
 }
 
-function BarcodeScanner({ onScanned, onClose }: { onScanned: (code: string) => void; onClose: () => void }) {
-  const theme = useTheme();
-  const [permission, requestPermission] = useCameraPermissions();
-  const done = useRef(false);
-
-  useEffect(() => {
-    if (permission && !permission.granted && permission.canAskAgain) {
-      void requestPermission();
-    }
-  }, [permission, requestPermission]);
-
-  return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
-      <View style={styles.scanner}>
-        {permission?.granted ? (
-          <CameraView
-            style={StyleSheet.absoluteFill}
-            facing="back"
-            barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'] }}
-            onBarcodeScanned={(result) => {
-              if (!done.current && result.data) {
-                done.current = true;
-                onScanned(result.data);
-              }
-            }}
-          />
-        ) : (
-          <View style={styles.scannerMessage}>
-            <ThemedText type="default" style={styles.scannerText}>
-              {permission && !permission.canAskAgain
-                ? 'Camera access is off for Silva. Turn it on in Android settings.'
-                : 'Waiting for camera permission…'}
-            </ThemedText>
-          </View>
-        )}
-        <SafeAreaView style={styles.scannerOverlay} pointerEvents="box-none">
-          <Pressable onPress={onClose} style={[styles.scannerClose, { backgroundColor: theme.background }]}>
-            <Icon name="close" size={22} color={theme.text} />
-          </Pressable>
-          <View style={styles.scanFrame} pointerEvents="none" />
-          <ThemedText type="smallBold" style={styles.scannerText}>
-            Point at the barcode
-          </ThemedText>
-        </SafeAreaView>
-      </View>
-    </Modal>
-  );
-}
-
 // --- editing -----------------------------------------------------------------------------
 
 function EntrySheet({
@@ -1088,10 +1054,4 @@ const styles = StyleSheet.create({
   },
   nutrientGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   nutrientField: { width: '47%' },
-  scanner: { flex: 1, backgroundColor: '#000000' },
-  scannerMessage: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four },
-  scannerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'space-between', padding: Spacing.four },
-  scannerClose: { alignSelf: 'flex-start', borderRadius: Radius.pill, padding: Spacing.two },
-  scanFrame: { width: '80%', height: 160, borderWidth: 2, borderColor: '#ffffff', borderRadius: Radius.medium },
-  scannerText: { color: '#ffffff', textAlign: 'center', marginBottom: Spacing.four },
 });
