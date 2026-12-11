@@ -6,7 +6,6 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -78,6 +77,8 @@ interface ChatMessage {
   sources?: AnswerSource[];
   /** What a tool is doing right now ("Searching your files…"). */
   toolLabel?: string | null;
+  /** What Silva is doing before the answer starts (one line, from its thinking). */
+  statusText?: string | null;
 }
 
 /** Side-by-side chat list from this width (the unfolded Fold is ~880 dp). */
@@ -319,7 +320,12 @@ export default function ChatScreen() {
     async (start: (handlers: AnswerHandlers) => Promise<void>): Promise<string> => {
       setStreamError(null);
       let answer = '';
-      const assistantMessage: ChatMessage = { id: nextId(), role: 'assistant', content: '' };
+      const assistantMessage: ChatMessage = {
+        id: nextId(),
+        role: 'assistant',
+        content: '',
+        statusText: 'Thinking…',
+      };
       setMessages((prev) => [...prev, assistantMessage]);
       setIsStreaming(true);
 
@@ -344,6 +350,7 @@ export default function ChatScreen() {
             update((m) => ({ ...m, content: m.content + delta }));
           },
           onTool: (status) => update((m) => ({ ...m, toolLabel: status?.label ?? null })),
+          onStatus: (text) => update((m) => ({ ...m, statusText: text })),
           onSources: (sources) => update((m) => ({ ...m, sources })),
           onConfirm: (action) =>
             setMessages((prev) => [
@@ -362,7 +369,7 @@ export default function ChatScreen() {
         setMessages((prev) =>
           prev.filter(
             (m) => m.id !== assistantId || m.content.length > 0 || m.stopped || m.sources?.length,
-          ).map((m) => (m.id === assistantId ? { ...m, toolLabel: null } : m)),
+          ).map((m) => (m.id === assistantId ? { ...m, toolLabel: null, statusText: null } : m)),
         );
         abortRef.current = null;
         setIsStreaming(false);
@@ -614,7 +621,9 @@ export default function ChatScreen() {
     <ThemedView style={styles.container}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        // Android draws edge-to-edge, so the window no longer shrinks for
+        // the keyboard: pad on both platforms to keep the input above it.
+        behavior="padding">
         <SafeAreaView style={styles.safeAreaRow}>
           {wide ? (
             <ThemedView type="backgroundElement" style={styles.sidePanel}>
@@ -1097,6 +1106,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
   },
+  statusText: { flexShrink: 1 },
   sourceChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1339,15 +1349,21 @@ function MessageBubble({
             </ThemedText>
           </View>
         ) : null}
-        {message.toolLabel ? (
-          <View style={styles.toolLine}>
-            <ActivityIndicator size="small" color={theme.textSecondary} />
-            <ThemedText type="small" themeColor="textSecondary">
-              {message.toolLabel}
-            </ThemedText>
-          </View>
-        ) : null}
-        {message.content.length > 0 || (!files && !message.toolLabel) ? (
+        {(() => {
+          // While Silva works: the running tool, else one line from its
+          // thinking ("Thinking…" until there is one). Gone once text arrives.
+          const line =
+            message.toolLabel ?? (message.content.length === 0 ? message.statusText : null);
+          return line ? (
+            <View style={styles.toolLine}>
+              <ActivityIndicator size="small" color={theme.textSecondary} />
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={2} style={styles.statusText}>
+                {line}
+              </ThemedText>
+            </View>
+          ) : null;
+        })()}
+        {message.content.length > 0 || (!files && !message.toolLabel && !message.statusText) ? (
           <ThemedText type="default">{message.content.length > 0 ? message.content : '…'}</ThemedText>
         ) : null}
         {message.stopped ? (

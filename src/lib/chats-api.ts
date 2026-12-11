@@ -147,6 +147,8 @@ export interface AnswerHandlers {
   onTitle?: (title: string) => void;
   /** A tool is running (`label`) or finished; null clears the status line. */
   onTool?: (status: { name: string; label: string; status: string } | null) => void;
+  /** One line about what Silva is doing (from its thinking) before the answer starts. */
+  onStatus?: (text: string) => void;
   /** The answer stopped for a change that needs the user's OK. */
   onConfirm?: (action: ChatAction) => void;
   onSources?: (sources: AnswerSource[]) => void;
@@ -154,7 +156,7 @@ export interface AnswerHandlers {
 }
 
 async function streamAnswer(path: string, body: unknown, handlers: AnswerHandlers): Promise<void> {
-  const { onDelta, onRecall, onTitle, onTool, onConfirm, onSources, signal } = handlers;
+  const { onDelta, onRecall, onTitle, onTool, onStatus, onConfirm, onSources, signal } = handlers;
   let response: Response;
   try {
     response = await apiFetch(`${API_BASE_URL}${path}`, {
@@ -191,6 +193,10 @@ async function streamAnswer(path: string, body: unknown, handlers: AnswerHandler
       } else if (name === 'chat') {
         if (typeof data.title === 'string') {
           onTitle?.(data.title);
+        }
+      } else if (name === 'status') {
+        if (typeof data.text === 'string') {
+          onStatus?.(data.text);
         }
       } else if (name === 'tool') {
         const status = data as { name: string; label: string; status: string };
