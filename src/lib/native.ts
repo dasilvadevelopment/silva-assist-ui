@@ -33,6 +33,8 @@ type Events = { onPush: (event: PushEvent) => void };
 
 declare class SilvaNativeModule extends NativeModule<Events> {
   configure(apiUrl: string | null, token: string | null): void;
+  /** Reload the home-screen todo widget(s). Missing in builds before the widget. */
+  refreshWidgets?: () => void;
   getDistributors(): Distributor[];
   getSavedDistributor(): string | null;
   saveDistributor(id: string): void;

@@ -56,6 +56,7 @@ import {
   type WorkoutSet,
   type WorkoutSummary,
 } from '@/lib/health-api';
+import { getBodyDays, hoursMinutes, type BodyDay } from '@/lib/health-connect';
 
 const ENERGY_LABELS = ['', 'Drained', 'Low', 'OK', 'Good', 'Great'];
 const RIR_CHOICES = [0, 1, 2, 3, 4, 5];
@@ -72,6 +73,7 @@ export function TrainingScreen() {
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [recent, setRecent] = useState<WorkoutSummary[]>([]);
   const [programs, setPrograms] = useState<Program[]>([]);
+  const [watch, setWatch] = useState<BodyDay | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +103,10 @@ export function TrainingScreen() {
       setRecent(workouts.filter((w) => w.id !== today.session?.id).slice(0, 5));
       setPrograms(programRows);
       setError(null);
+      getBodyDays(2).then(
+        (body) => setWatch(body.days.filter((d) => d.sleep_minutes !== null || d.steps !== null).pop() ?? null),
+        () => setWatch(null),
+      );
     } catch (cause) {
       setError(messageOf(cause));
     } finally {
@@ -202,6 +208,8 @@ export function TrainingScreen() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         {error ? <Notice text={error} tone="danger" /> : null}
+
+        {watch ? <WatchLine day={watch} /> : null}
 
         {workout ? (
           <Card>
@@ -463,6 +471,28 @@ export function TrainingScreen() {
 
       {exercisesOpen ? <ExercisesSheet onClose={() => setExercisesOpen(false)} /> : null}
     </>
+  );
+}
+
+/** Last night's sleep and today's numbers from the watch (Garmin via Health Connect). */
+function WatchLine({ day }: { day: BodyDay }) {
+  const theme = useTheme();
+  const parts = [
+    day.sleep_minutes !== null
+      ? `Sleep ${hoursMinutes(day.sleep_minutes)}${
+          day.sleep_deep ? ` (deep ${hoursMinutes(day.sleep_deep)}, REM ${hoursMinutes(day.sleep_rem)})` : ''
+        }`
+      : null,
+    day.resting_hr ? `resting HR ${day.resting_hr}` : null,
+    day.steps !== null ? `${day.steps.toLocaleString()} steps` : null,
+  ].filter(Boolean);
+  return (
+    <View style={[styles.watch, { backgroundColor: theme.backgroundElement }]}>
+      <Icon name="heart" size={16} color={theme.danger} />
+      <ThemedText type="small" style={ui.flex}>
+        {parts.join(' · ')}
+      </ThemedText>
+    </View>
   );
 }
 
@@ -799,6 +829,14 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   block: { gap: Spacing.one, marginTop: Spacing.two },
+  watch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderRadius: Radius.medium,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
   energyRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   setRow: {
     flexDirection: 'row',

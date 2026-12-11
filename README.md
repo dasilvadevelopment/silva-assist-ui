@@ -102,6 +102,34 @@ from the side button and the share sheet are hidden.
 Each run publishes a release `android-<n>` with the APK(s): on the phone open
 the repo's **Releases** → download the APK → open it to install or update.
 
+### APKs in Nextcloud
+
+The same workflow also uploads `Silva.apk` / `Silva-Dev.apk` to the
+Nextcloud user **silva**, folder **Silva builds** (overwritten each build;
+Nextcloud keeps older versions). Share that folder with your own account
+once. GitHub's machine joins the tailnet for that one job as `tag:ci`.
+
+One-time setup:
+
+1. Tailscale admin → Access controls: add `"tag:ci": ["autogroup:admin"]`
+   to `tagOwners`, and these grants (the Nextcloud IP is
+   `tailscale ip -4` inside CT 102):
+
+   ```json
+   {"src": ["tag:ci"], "dst": ["<nextcloud-ip>"], "ip": ["tcp:443"]},
+   {"src": ["tag:ci"], "dst": ["100.66.252.109"], "ip": ["tcp:53", "udp:53"]}
+   ```
+
+2. Tailscale admin → Settings → OAuth clients → Generate: scope
+   **Auth Keys: write**, tag `tag:ci`. Copy the client ID and secret.
+3. GitHub → silva-assist-ui → Settings → Secrets and variables → Actions →
+   New repository secret: `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`, and
+   `NEXTCLOUD_APP_PASSWORD` (the silva user's app password — the one in
+   the API's `.env` as `CALDAV_PASSWORD` works).
+
+Without the secrets the upload job is skipped; the GitHub release still
+happens.
+
 ## Connecting to the API
 
 By default the app calls (see `src/constants/config.ts`):
@@ -227,6 +255,12 @@ Test the app on your phone over Tailscale (no shared Wi-Fi needed — the phone 
 - `src/components/training-screen.tsx`, `food-screen.tsx` — Health panes
   (quick set entry, PRs, programs; food log, barcode scan, label photo)
 - `src/lib/health-api.ts` — food, weight and training API calls
+- `src/lib/health-connect.ts` — Garmin data via Health Connect (read-only),
+  synced to the API when the app opens; Settings → Garmin to connect
+- `src/app/mail.tsx`, `src/components/mail-screen.tsx` — Mail (from the
+  chat's menu): search, categories, senders, mailbox status
+- `modules/silva-native/…/SilvaTodoWidget*.kt` — the home-screen todo widget
+  (list picked when placed; tick off, + and mic open the app)
 - `src/lib/api.ts` — API base URL + typed API calls
 - `src/lib/files-api.ts` — file upload, browse, answer and search calls
 - `src/lib/questions-store.ts` — app-wide open questions (badge on Chat and its Files menu)

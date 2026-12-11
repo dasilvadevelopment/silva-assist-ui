@@ -46,6 +46,10 @@ internal object SilvaNotifications {
       "silva_files", "Files", NotificationManager.IMPORTANCE_LOW,
       "Processed uploads and questions about files",
     ),
+    "Mail" to Channel(
+      "silva_mail", "Mail", NotificationManager.IMPORTANCE_DEFAULT,
+      "New mail Silva thinks is important",
+    ),
   )
 
   fun ensureChannels(context: Context) {

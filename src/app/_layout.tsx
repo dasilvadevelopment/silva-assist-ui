@@ -41,6 +41,7 @@ export default function RootLayout() {
         <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="files" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="mail" options={{ animation: 'slide_from_right' }} />
         </Stack>
       ) : status === 'signedOut' ? (
         <LoginScreen />

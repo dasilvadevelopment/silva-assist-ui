@@ -31,7 +31,7 @@ export function ChatMenu({
   const theme = useTheme();
   const openQuestions = useOpenQuestions().files.length;
 
-  const go = (href: '/files' | '/files?search=1') => {
+  const go = (href: '/files' | '/files?search=1' | '/mail') => {
     onNavigate?.();
     router.push(href);
   };
@@ -47,6 +47,7 @@ export function ChatMenu({
           badge={openQuestions}
         />
         <MenuRow icon="search" label="Search files" onPress={() => go('/files?search=1')} />
+        <MenuRow icon="mail" label="Mail" onPress={() => go('/mail')} />
       </View>
       <View style={[styles.divider, { backgroundColor: theme.border }]} />
       <ThemedText type="smallBold" themeColor="textSecondary" style={styles.heading}>

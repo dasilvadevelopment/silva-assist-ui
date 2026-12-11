@@ -48,6 +48,7 @@ const ICONS = {
   circle: { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' },
   stop: { ios: 'stop.fill', android: 'stop', web: 'stop' },
   menu: { ios: 'line.3.horizontal', android: 'menu', web: 'menu' },
+  mail: { ios: 'envelope.fill', android: 'mail', web: 'mail' },
   back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
   heart: { ios: 'heart.fill', android: 'favorite', web: 'favorite' },
   dumbbell: { ios: 'dumbbell.fill', android: 'fitness_center', web: 'fitness_center' },

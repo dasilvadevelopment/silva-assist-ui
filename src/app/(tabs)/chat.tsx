@@ -138,7 +138,16 @@ export default function ChatScreen() {
   const selectedModelRef = useRef(selectedModel);
 
   // --- voice -----------------------------------------------------------------
-  const params = useLocalSearchParams<{ voice?: string; locked?: string; shared?: string }>();
+  const params = useLocalSearchParams<{
+    voice?: string;
+    locked?: string;
+    shared?: string;
+    /** From the todo widget's mic: what's said becomes a todo (in this list). */
+    todo?: string;
+    todoList?: string;
+  }>();
+  /** null = normal voice; '' = add todos to the default list; else that list. */
+  const [voiceTodoList, setVoiceTodoList] = useState<string | null>(null);
   const readAloud = useReadAloud();
   const readAloudRef = useRef(readAloud);
   const speaking = useSpeaking();
@@ -483,7 +492,11 @@ export default function ChatScreen() {
       setVoiceQuestion(text);
       setVoiceFrom(messagesRef.current.length);
       setVoicePhase('thinking');
-      const answer = await sendText(text, false);
+      const question =
+        voiceTodoList === null
+          ? text
+          : `Add this as a todo${voiceTodoList ? ` to my list "${voiceTodoList}"` : ''}: ${text}`;
+      const answer = await sendText(question, false);
       if (answer && voiceOpenRef.current) {
         setVoicePhase('speaking');
         await speakText(answer);
@@ -493,7 +506,7 @@ export default function ChatScreen() {
     } finally {
       setVoicePhase((phase) => (phase === 'listening' ? phase : 'idle'));
     }
-  }, [sendText, stopRecording]);
+  }, [sendText, stopRecording, voiceTodoList]);
 
   // A recording that ends by itself: in voice mode the turn is done; while
   // holding the button (too long) it is sent as if released.
@@ -536,6 +549,7 @@ export default function ChatScreen() {
   if (params.voice && params.voice !== voiceRequest) {
     setVoiceRequest(params.voice);
     setVoiceLocked(params.locked === '1' && phoneLocked());
+    setVoiceTodoList(params.todo === '1' ? (params.todoList ?? '') : null);
     setVoiceQuestion(null);
     setVoiceError(null);
     setVoiceFrom(messages.length);

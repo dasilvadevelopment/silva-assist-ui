@@ -49,7 +49,15 @@ class SilvaNativeModule : Module() {
       SilvaPrefs.get(context).edit()
         .putString(SilvaPrefs.API_URL, apiUrl)
         .putString(SilvaPrefs.TOKEN, token)
-        .apply()
+        .commit()
+      // Logged in or out: the todo widget shows the right thing again.
+      SilvaTodoWidget.refreshAll(context)
+    }
+
+    // --- Home-screen widget ------------------------------------------------------
+
+    Function("refreshWidgets") {
+      SilvaTodoWidget.refreshAll(context)
     }
 
     // --- UnifiedPush ----------------------------------------------------------

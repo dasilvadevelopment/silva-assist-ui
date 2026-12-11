@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GarminCard } from '@/components/garmin-card';
 import { Icon } from '@/components/icon';
 import { MemoriesCard } from '@/components/memories-card';
 import { NotificationsCard } from '@/components/notifications-card';
@@ -66,6 +67,7 @@ export default function SettingsScreen() {
 
           <NotificationsCard />
           <VoiceCard />
+          <GarminCard />
 
           <MemoriesCard />
         </ScrollView>

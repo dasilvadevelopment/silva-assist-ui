@@ -59,17 +59,28 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong';
 }
 
-export function PlanScreen({ openTodo, openEvent }: { openTodo?: string; openEvent?: string }) {
+export function PlanScreen({
+  openTodo,
+  openEvent,
+  newTodo,
+  newTodoList,
+}: {
+  openTodo?: string;
+  openEvent?: string;
+  /** A new value opens the new-todo form (the todo widget's +). */
+  newTodo?: string;
+  newTodoList?: string;
+}) {
   const theme = useTheme();
   const wide = useWindowDimensions().width >= WIDE_LAYOUT;
   const [pane, setPane] = useState<Pane>(openEvent ? 'agenda' : 'todos');
-  const [linked, setLinked] = useState({ todo: openTodo, event: openEvent });
-  if (openTodo !== linked.todo || openEvent !== linked.event) {
+  const [linked, setLinked] = useState({ todo: openTodo, event: openEvent, newTodo });
+  if (openTodo !== linked.todo || openEvent !== linked.event || newTodo !== linked.newTodo) {
     // A new link while the tab is open (state adjusted during render).
-    setLinked({ todo: openTodo, event: openEvent });
+    setLinked({ todo: openTodo, event: openEvent, newTodo });
     if (openEvent) {
       setPane('agenda');
-    } else if (openTodo) {
+    } else if (openTodo || newTodo) {
       setPane('todos');
     }
   }
@@ -126,14 +137,14 @@ export function PlanScreen({ openTodo, openEvent }: { openTodo?: string; openEve
         ) : wide ? (
           <View style={styles.columns}>
             <View style={styles.column}>
-              <TodosPane showTitle openUid={linked.todo} />
+              <TodosPane showTitle openUid={linked.todo} newRequest={linked.newTodo} newList={newTodoList} />
             </View>
             <View style={styles.column}>
               <AgendaPane showTitle openUid={linked.event} />
             </View>
           </View>
         ) : pane === 'todos' ? (
-          <TodosPane openUid={linked.todo} />
+          <TodosPane openUid={linked.todo} newRequest={linked.newTodo} newList={newTodoList} />
         ) : (
           <AgendaPane openUid={linked.event} />
         )}
@@ -198,7 +209,17 @@ function groupTodos(todos: Todo[]): TodoGroup[] {
   return groups.filter((group) => group.items.length > 0);
 }
 
-function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUid?: string }) {
+function TodosPane({
+  showTitle = false,
+  openUid,
+  newRequest,
+  newList,
+}: {
+  showTitle?: boolean;
+  openUid?: string;
+  newRequest?: string;
+  newList?: string;
+}) {
   const theme = useTheme();
   const [todos, setTodos] = useState<Todo[] | null>(null);
   const [openedUid, setOpenedUid] = useState<string | undefined>(undefined);
@@ -215,6 +236,15 @@ function TodosPane({ showTitle = false, openUid }: { showTitle?: boolean; openUi
   );
   const groups = useMemo(() => groupTodos(shown), [shown]);
   const severalLists = lists.length > 1;
+  const [handledNew, setHandledNew] = useState<string | undefined>(undefined);
+  if (newRequest && newRequest !== handledNew) {
+    // The widget's +: open the form, in the widget's list.
+    setHandledNew(newRequest);
+    if (newList) {
+      setShownList(newList);
+    }
+    setEditing('new');
+  }
   if (openUid && openUid !== openedUid && todos !== null) {
     // Opened from a notification: show that todo once it is loaded.
     setOpenedUid(openUid);
