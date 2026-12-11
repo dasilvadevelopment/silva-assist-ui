@@ -1,0 +1,161 @@
+# Builds the Android apps on GitHub, so no Android Studio is needed on the
+# laptop. The APKs are attached to a GitHub release ("Releases" in the repo,
+# also in the GitHub app on the phone): download and open to install/update.
+#
+# - Push to development → "Silva" (release build, talks to
+#   https://silva.taile3e54e.ts.net).
+# - Actions → Android builds → Run workflow → choose "development" or
+#   "both" → also "Silva Dev" (the development build that loads JavaScript
+#   from `npm start` on the laptop; only needed again when native code,
+#   app.json or native packages change).
+name: Android builds
+
+on:
+  push:
+    branches: [development]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Which app to build
+        type: choice
+        options: [release, development, both]
+        default: release
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      variants: ${{ steps.pick.outputs.variants }}
+    steps:
+      - id: pick
+        run: |
+          case "${{ github.event.inputs.variant || 'release' }}" in
+            development) echo 'variants=["development"]' >> "$GITHUB_OUTPUT" ;;
+            both)        echo 'variants=["release","development"]' >> "$GITHUB_OUTPUT" ;;
+            *)           echo 'variants=["release"]' >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.variants) }}
+    env:
+      APP_VARIANT: ${{ matrix.variant }}
+      EXPO_PUBLIC_API_URL: https://silva.taile3e54e.ts.net
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install
+        run: npm ci
+      - name: Generate the native project
+        run: npx expo prebuild --platform android --clean --no-install
+      - name: Build
+        working-directory: android
+        run: |
+          if [ "$APP_VARIANT" = "release" ]; then task=assembleRelease; else task=assembleDebug; fi
+          ./gradlew "$task" --no-daemon
+      - name: Name the APK
+        run: |
+          if [ "$APP_VARIANT" = "release" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "silva-${GITHUB_SHA::7}.apk"
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk "silva-dev-${GITHUB_SHA::7}.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.variant }}
+          path: "*.apk"
+          retention-days: 14
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: apks
+          merge-multiple: true
+      - name: Publish as a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" apks/*.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Silva Android build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Built from development at ${GITHUB_SHA::7}. Download the APK on the phone and open it to install or update." \
+            --prerelease
+          # Keep the 5 newest Android releases.
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
+            | grep '^android-' | tail -n +6 \
+            | xargs -r -I{} gh release delete {} --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+
+  # Also put the APKs in Nextcloud (user "silva", folder "Silva builds",
+  # shared with Kevin): Silva.apk and Silva-Dev.apk, overwritten each time
+  # (Nextcloud keeps older versions under the file's Versions). GitHub's
+  # machines reach Nextcloud by joining the tailnet for this job only, as
+  # tag:ci. Needs the secrets TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET and
+  # NEXTCLOUD_APP_PASSWORD; without them this job is skipped.
+  nextcloud:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_SECRETS: ${{ secrets.TS_OAUTH_CLIENT_ID != '' && secrets.NEXTCLOUD_APP_PASSWORD != '' }}
+      NEXTCLOUD: https://nextcloud.taile3e54e.ts.net
+      NC_USER: silva
+      NC_FOLDER: Silva builds
+    steps:
+      - name: Check secrets
+        if: env.HAS_SECRETS != 'true'
+        run: echo "::notice::Nextcloud upload skipped (secrets not set)"
+      - uses: actions/download-artifact@v4
+        if: env.HAS_SECRETS == 'true'
+        with:
+          path: apks
+          merge-multiple: true
+      - name: Join the tailnet
+        if: env.HAS_SECRETS == 'true'
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+      - name: Upload to Nextcloud
+        if: env.HAS_SECRETS == 'true'
+        env:
+          NC_PASSWORD: ${{ secrets.NEXTCLOUD_APP_PASSWORD }}
+        run: |
+          folder=$(python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["NC_FOLDER"]))')
+          base="$NEXTCLOUD/remote.php/dav/files/$NC_USER/$folder"
+          # Create the folder (405 = already there).
+          code=$(curl -s -o /dev/null -w '%{http_code}' -u "$NC_USER:$NC_PASSWORD" -X MKCOL "$base")
+          case "$code" in 201|405) ;; *) echo "MKCOL failed: $code"; exit 1 ;; esac
+          for apk in apks/*.apk; do
+            case "$(basename "$apk")" in
+              silva-dev-*) name="Silva-Dev.apk" ;;
+              *) name="Silva.apk" ;;
+            esac
+            curl -sf -u "$NC_USER:$NC_PASSWORD" -T "$apk" "$base/$name"
+            echo "Uploaded $name"
+          done
