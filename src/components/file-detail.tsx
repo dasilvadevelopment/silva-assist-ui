@@ -11,9 +11,12 @@ import {
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Icon } from '@/components/icon';
+import { PathLabel, QuestionCard } from '@/components/question-card';
+import { SuggestionsList } from '@/components/suggestions-list';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   deleteFile,
@@ -23,17 +26,9 @@ import {
   type FileRecord,
 } from '@/lib/files-api';
 
-const STATUS_COLORS: Record<string, string> = {
-  done: '#22c55e',
-  needs_review: '#f59e0b',
-  failed: '#ef4444',
-  pending: '#60646c',
-  processing: '#60646c',
-};
-
 const STATUS_LABELS: Record<string, string> = {
   done: 'Filed',
-  needs_review: 'Needs review',
+  needs_review: 'Needs your input',
   failed: 'Failed',
   pending: 'Queued',
   processing: 'Processing',
@@ -65,8 +60,8 @@ interface FileDetailProps {
 }
 
 /**
- * Detail panel for one file: preview, extracted fields (editable), and
- * actions — save corrections (PATCH), approve a proposed category as-is,
+ * Detail panel for one file: its open question (if any), preview,
+ * extracted fields (editable), and actions — save corrections (PATCH),
  * re-run the pipeline, delete.
  */
 export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailProps) {
@@ -75,12 +70,21 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
   const [city, setCity] = useState(file.location_city ?? '');
   const [merchant, setMerchant] = useState(file.merchant ?? '');
   const [documentDate, setDocumentDate] = useState(file.document_date ?? '');
+  const [note, setNote] = useState(file.caption ?? '');
+  const noteChanged = note.trim() !== (file.caption ?? '');
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isImage = file.mime_type.startsWith('image/');
-  const contentUrl = fileContentUrl(file.id);
+  const contentUrl = fileContentUrl(file);
+  const statusColor =
+    {
+      done: theme.success,
+      needs_review: theme.warning,
+      failed: theme.danger,
+    }[file.status as string] ?? theme.textSecondary;
+  const inputStyle = [styles.input, { color: theme.text, borderColor: theme.border }];
 
   const trimmed = {
     category: category.trim(),
@@ -128,17 +132,15 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
       onChanged(await patchFile(file.id, patch));
     });
   }
-  // A PATCH without any fields approves the classifier's category proposal
-  // as-is and files the document (the API marks it done).
-  function approveAsIs() {
-    void run(async () => {
-      onChanged(await patchFile(file.id, {}));
-    });
-  }
-
   function reprocess() {
     void run(async () => {
       onChanged(await reprocessFile(file.id));
+    });
+  }
+  /** Save the note and classify again, so the file moves where the note says. */
+  function refileWithNote() {
+    void run(async () => {
+      onChanged(await reprocessFile(file.id, note.trim()));
     });
   }
 
@@ -171,16 +173,30 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled">
           <View style={styles.statusRow}>
-            <View
-              style={[styles.dot, { backgroundColor: STATUS_COLORS[file.status] ?? '#60646c' }]}
-            />
+            <View style={[styles.dot, { backgroundColor: statusColor }]} />
             <ThemedText type="smallBold">{STATUS_LABELS[file.status] ?? file.status}</ThemedText>
             {file.error ? (
-              <ThemedText type="small" themeColor="textSecondary" style={styles.errorText}>
+              <ThemedText type="small" style={[styles.errorText, { color: theme.danger }]}>
                 {file.error}
               </ThemedText>
             ) : null}
           </View>
+
+          {file.status === 'needs_review' ? (
+            <QuestionCard file={file} onAnswered={onChanged} hideHeader />
+          ) : file.category ? (
+            <View style={[styles.storedIn, { backgroundColor: theme.backgroundElement }]}>
+              <Icon name="folder" size={18} color={theme.accent} />
+              <View style={styles.storedInText}>
+                <PathLabel path={file.category} />
+                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                  {file.stored_path}
+                </ThemedText>
+              </View>
+            </View>
+          ) : null}
+
+          <SuggestionsList fileId={file.id} title={false} />
 
           {isImage ? (
             <Image
@@ -205,10 +221,40 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
             <ThemedText type="linkPrimary">Open original</ThemedText>
           </Pressable>
           <ThemedView type="backgroundElement" style={styles.section}>
+            <ThemedText type="smallBold">Note</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              A short hint like “work dinner” or “holiday Portugal”. Re-filing reads the file again
+              and puts it in the folder the note points to (or asks when that is unclear).
+            </ThemedText>
+            <TextInput
+              value={note}
+              onChangeText={setNote}
+              placeholder="e.g. work dinner"
+              placeholderTextColor={theme.textSecondary}
+              maxLength={500}
+              style={inputStyle}
+            />
+            <View style={styles.actions}>
+              <Pressable
+                onPress={refileWithNote}
+                disabled={!noteChanged || busy}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  (!noteChanged || busy) && styles.buttonDisabled,
+                  pressed && styles.pressed,
+                ]}>
+                <ThemedText type="smallBold" style={styles.primaryText}>
+                  {note.trim() ? 'Re-file with note' : 'Remove note and re-file'}
+                </ThemedText>
+              </Pressable>
+            </View>
+          </ThemedView>
+
+          <ThemedView type="backgroundElement" style={styles.section}>
             <ThemedText type="smallBold">Extracted fields</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Correct anything the extractor got wrong, then save — the file is re-filed and
-              re-indexed.
+              Correct anything the extractor got wrong, then save — the file moves to the
+              matching folder and is re-indexed.
             </ThemedText>
 
             <View style={styles.field}>
@@ -218,10 +264,10 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
               <TextInput
                 value={category}
                 onChangeText={setCategory}
-                placeholder="e.g. receipts"
+                placeholder="e.g. bills/restaurant"
                 placeholderTextColor={theme.textSecondary}
                 autoCapitalize="none"
-                style={styles.input}
+                style={inputStyle}
               />
             </View>
             <View style={styles.field}>
@@ -233,7 +279,7 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
                 onChangeText={setCity}
                 placeholder="e.g. Lisbon"
                 placeholderTextColor={theme.textSecondary}
-                style={styles.input}
+                style={inputStyle}
               />
             </View>
             <View style={styles.field}>
@@ -245,7 +291,7 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
                 onChangeText={setMerchant}
                 placeholder="e.g. Continente"
                 placeholderTextColor={theme.textSecondary}
-                style={styles.input}
+                style={inputStyle}
               />
             </View>
             <View style={styles.field}>
@@ -258,7 +304,7 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
                 placeholder="YYYY-MM-DD"
                 placeholderTextColor={theme.textSecondary}
                 autoCapitalize="none"
-                style={[styles.input, !dateValid && styles.inputInvalid]}
+                style={[...inputStyle, !dateValid && styles.inputInvalid]}
               />
               {!dateValid ? (
                 <ThemedText type="small" style={styles.validationError}>
@@ -280,21 +326,6 @@ export function FileDetail({ file, onChanged, onDeleted, onClose }: FileDetailPr
                   Save corrections
                 </ThemedText>
               </Pressable>
-
-              {file.status === 'needs_review' ? (
-                <Pressable
-                  onPress={approveAsIs}
-                  disabled={busy}
-                  style={({ pressed }) => [
-                    styles.primaryButton,
-                    busy && styles.buttonDisabled,
-                    pressed && styles.pressed,
-                  ]}>
-                  <ThemedText type="smallBold" style={styles.primaryText}>
-                    Approve as-is
-                  </ThemedText>
-                </Pressable>
-              ) : null}
             </View>
           </ThemedView>
           <ThemedView type="backgroundElement" style={styles.section}>
@@ -446,7 +477,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.one,
   },
   section: {
-    borderRadius: Spacing.three,
+    borderRadius: Radius.large,
     padding: Spacing.three,
     gap: Spacing.two,
   },
@@ -475,9 +506,20 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     flexWrap: 'wrap',
   },
+  storedIn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    borderRadius: Radius.medium,
+    padding: Spacing.three,
+  },
+  storedInText: {
+    flex: 1,
+    gap: Spacing.half,
+  },
   primaryButton: {
-    borderRadius: Spacing.two,
-    backgroundColor: '#3c87f7',
+    borderRadius: Radius.medium,
+    backgroundColor: '#1F78E0',
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
   },

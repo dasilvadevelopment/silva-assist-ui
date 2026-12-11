@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="silva_widget_bg">#F7FFFFFF</color>
+  <color name="silva_widget_text">#1C1C1E</color>
+  <color name="silva_widget_secondary">#6E6E73</color>
+  <color name="silva_widget_accent">#208AEF</color>
+  <color name="silva_widget_overdue">#D93025</color>
+</resources>

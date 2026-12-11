@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.silvanative'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.silvanative"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // UnifiedPush client: talks to the distributor app (ntfy) on the phone.
+  // No Google/FCM code is pulled in.
+  implementation 'org.unifiedpush.android:connector:3.0.9'
+  implementation 'androidx.core:core-ktx:1.13.1'
+}

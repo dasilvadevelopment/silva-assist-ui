@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="silva_tile_label">Silva voice</string>
+  <string name="silva_shortcut_voice">Talk to Silva</string>
+  <string name="silva_action_done">Done</string>
+  <string name="silva_action_snooze">Snooze 1h</string>
+  <string name="silva_widget_title">Todos</string>
+  <string name="silva_widget_description">Your open todos: tick them off, add one, or say one.</string>
+  <string name="silva_widget_empty">Nothing to do 🎉</string>
+  <string name="silva_widget_offline">Can\'t reach Silva — open the app once</string>
+  <string name="silva_widget_add">Add todo</string>
+  <string name="silva_widget_voice">Say a todo</string>
+  <string name="silva_widget_refresh">Refresh</string>
+  <string name="silva_widget_done">Mark done</string>
+  <string name="silva_widget_pick_list">Which todo list should this widget show?</string>
+  <string name="silva_widget_default_list">Default list</string>
+  <string name="silva_widget_all_lists">All lists</string>
+</resources>

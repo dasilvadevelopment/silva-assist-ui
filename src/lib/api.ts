@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '@/constants/config';
+import { apiFetch } from '@/lib/auth';
 
 // Re-exported so existing imports from '@/lib/api' keep working; the
 // canonical definition (with the EXPO_PUBLIC_API_URL override) lives in
@@ -54,7 +55,7 @@ export interface LLMChatMessage {
 export async function getLLMModels(): Promise<LLMModelsResponse> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/llm/models`);
+    response = await apiFetch(`${API_BASE_URL}/api/llm/models`);
   } catch (error) {
     throw new Error(
       `Could not reach the API at ${API_BASE_URL} — is it running? ` +
@@ -98,7 +99,7 @@ export async function sendLLMChat(params: {
 
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/llm/chat`, {
+    response = await apiFetch(`${API_BASE_URL}/api/llm/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, messages, system_prompt: systemPrompt ?? null }),

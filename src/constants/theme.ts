@@ -9,19 +9,49 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#000000',
+    text: '#111113',
     background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
+    backgroundElement: '#F3F4F6',
+    backgroundSelected: '#E4E6EB',
     textSecondary: '#60646C',
+    border: '#E2E4E9',
+    /** Primary actions, links, progress. */
+    accent: '#1F78E0',
+    accentSoft: '#E7F1FD',
+    onAccent: '#ffffff',
+    success: '#16A34A',
+    successSoft: '#E6F6EC',
+    /** "Needs your input" — questions, review. */
+    warning: '#C26A06',
+    warningSoft: '#FDF2E2',
+    danger: '#DC2626',
+    dangerSoft: '#FDECEC',
   },
   dark: {
-    text: '#ffffff',
+    text: '#F5F6F7',
     background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
+    backgroundElement: '#1B1C1F',
+    backgroundSelected: '#2A2D31',
+    textSecondary: '#A8ADB4',
+    border: '#2C2F34',
+    accent: '#4C9BF5',
+    accentSoft: '#13263D',
+    onAccent: '#ffffff',
+    success: '#2FBF62',
+    successSoft: '#10291A',
+    warning: '#F2A93B',
+    warningSoft: '#33250E',
+    danger: '#F05252',
+    dangerSoft: '#3A1517',
   },
+} as const;
+
+/** Corner radii shared by cards, rows and pills. */
+export const Radius = {
+  small: 8,
+  medium: 12,
+  large: 18,
+  pill: 999,
 } as const;
 
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;

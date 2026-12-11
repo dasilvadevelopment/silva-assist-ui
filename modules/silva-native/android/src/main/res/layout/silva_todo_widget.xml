@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/silva_widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/silva_widget_bg"
+  android:orientation="vertical"
+  android:padding="12dp">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <TextView
+      android:id="@+id/silva_widget_title"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:paddingStart="4dp"
+      android:text="@string/silva_widget_title"
+      android:textColor="@color/silva_widget_text"
+      android:textSize="16sp"
+      android:textStyle="bold" />
+
+    <ImageView
+      android:id="@+id/silva_widget_refresh"
+      android:layout_width="36dp"
+      android:layout_height="36dp"
+      android:contentDescription="@string/silva_widget_refresh"
+      android:padding="7dp"
+      android:src="@drawable/silva_ic_refresh" />
+
+    <ImageView
+      android:id="@+id/silva_widget_mic"
+      android:layout_width="36dp"
+      android:layout_height="36dp"
+      android:contentDescription="@string/silva_widget_voice"
+      android:padding="6dp"
+      android:src="@drawable/silva_ic_mic_accent" />
+
+    <ImageView
+      android:id="@+id/silva_widget_add"
+      android:layout_width="36dp"
+      android:layout_height="36dp"
+      android:contentDescription="@string/silva_widget_add"
+      android:padding="6dp"
+      android:src="@drawable/silva_ic_add" />
+  </LinearLayout>
+
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1">
+
+    <ListView
+      android:id="@+id/silva_widget_list"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:divider="@null"
+      android:dividerHeight="0dp" />
+
+    <TextView
+      android:id="@+id/silva_widget_empty"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:gravity="center"
+      android:padding="8dp"
+      android:text="@string/silva_widget_empty"
+      android:textColor="@color/silva_widget_secondary"
+      android:textSize="14sp" />
+  </FrameLayout>
+</LinearLayout>

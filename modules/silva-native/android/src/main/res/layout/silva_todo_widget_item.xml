@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:gravity="center_vertical"
+  android:minHeight="44dp"
+  android:orientation="horizontal"
+  android:paddingTop="2dp"
+  android:paddingBottom="2dp">
+
+  <ImageView
+    android:id="@+id/silva_item_check"
+    android:layout_width="40dp"
+    android:layout_height="40dp"
+    android:contentDescription="@string/silva_widget_done"
+    android:padding="9dp"
+    android:src="@drawable/silva_ic_circle" />
+
+  <LinearLayout
+    android:id="@+id/silva_item_text"
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+      android:id="@+id/silva_item_title"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="2"
+      android:textColor="@color/silva_widget_text"
+      android:textSize="15sp" />
+
+    <TextView
+      android:id="@+id/silva_item_due"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/silva_widget_secondary"
+      android:textSize="12sp"
+      android:visibility="gone" />
+  </LinearLayout>
+</LinearLayout>
