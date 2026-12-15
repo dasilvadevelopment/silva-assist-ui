@@ -17,7 +17,7 @@ import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
 
 export default function AppTabs() {
-  const openQuestions = useOpenQuestions().files.length;
+  const openQuestions = useOpenQuestions().total;
   return (
     <Tabs>
       <TabSlot style={{ height: '100%' }} />

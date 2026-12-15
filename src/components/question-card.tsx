@@ -63,7 +63,9 @@ export function QuestionCard({ file, onAnswered, hideHeader = false }: QuestionC
   const [customPath, setCustomPath] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const options = file.options ?? [];
+  const suggested = file.category;
+  const options = (file.options ?? []).filter((option) => option.path !== suggested);
+  const suggestedOption = (file.options ?? []).find((option) => option.path === suggested);
   const isImage = file.mime_type.startsWith('image/');
   const meta = fileMetaLine(file);
   const busy = busyPath !== null;
@@ -123,6 +125,26 @@ export function QuestionCard({ file, onAnswered, hideHeader = false }: QuestionC
       </View>
 
       <View style={styles.options}>
+        {suggested ? (
+          <Pressable
+            onPress={() => answer(suggested)}
+            disabled={busy}
+            style={({ pressed }) => [
+              styles.option,
+              { backgroundColor: theme.accent, borderColor: theme.accent },
+              busy && busyPath !== suggested && styles.disabled,
+              pressed && styles.pressed,
+            ]}>
+            <Icon name="done" size={18} color={theme.onAccent} />
+            <View style={styles.optionText}>
+              <ThemedText type="small" style={{ color: theme.onAccent }}>
+                {suggestedOption?.is_new ? 'Take suggestion (new folder)' : 'Take suggestion'}
+              </ThemedText>
+              <PathLabel path={suggested} color={theme.onAccent} />
+            </View>
+            {busyPath === suggested ? <ActivityIndicator size="small" color={theme.onAccent} /> : null}
+          </Pressable>
+        ) : null}
         {options.map((option) => (
           <OptionButton
             key={option.path}

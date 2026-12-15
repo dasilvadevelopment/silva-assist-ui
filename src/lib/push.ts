@@ -18,7 +18,7 @@ import { silvaNative } from '@/lib/native';
  * Expo Go (there `pushSupported` is false).
  */
 
-export const CHANNELS = ['Reminders', 'Briefing', 'Files'] as const;
+export const CHANNELS = ['Reminders', 'Briefing', 'Files', 'Chat'] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 const ENDPOINT_KEY = 'silva.push.endpoint';

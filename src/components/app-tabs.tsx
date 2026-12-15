@@ -8,7 +8,7 @@ export default function AppTabs() {
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   // Files waiting for an answer, shown on Chat (Files is in its menu).
-  const openQuestions = useOpenQuestions().files.length;
+  const openQuestions = useOpenQuestions().total;
 
   return (
     <NativeTabs

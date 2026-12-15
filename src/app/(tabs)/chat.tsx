@@ -3,6 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -43,14 +44,18 @@ import { useOpenQuestions } from '@/lib/questions-store';
 import { getLLMModels } from '@/lib/api';
 import {
   addUploadNote,
-  continueAnswer,
   createChat,
+  followChat,
   getChat,
-  streamReply,
+  removeQueued,
+  sendChatMessage,
+  stopAnswer,
   type AnswerHandlers,
   type AnswerSource,
   type ChatAction,
+  type QueuedChatMessage,
   type RecalledChat,
+  type RunInfo,
   type StoredChat,
 } from '@/lib/chats-api';
 import { getFile, type FileRecord } from '@/lib/files-api';
@@ -79,6 +84,10 @@ interface ChatMessage {
   toolLabel?: string | null;
   /** What Silva is doing before the answer starts (one line, from its thinking). */
   statusText?: string | null;
+  /** The queue entry this user message came from. */
+  queuedId?: number;
+  /** Shown before the server has it (it becomes the next answer's question). */
+  sending?: boolean;
 }
 
 /** Side-by-side chat list from this width (the unfolded Fold is ~880 dp). */
@@ -104,7 +113,7 @@ function fromStored(chat: StoredChat, nextId: () => number): ChatMessage[] {
 }
 
 export default function ChatScreen() {
-  const openQuestions = useOpenQuestions().files.length;
+  const openQuestions = useOpenQuestions().total;
   const theme = useTheme();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -112,10 +121,15 @@ export default function ChatScreen() {
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+  /** An answer is coming in (followed live from the server). */
   const [isStreaming, setIsStreaming] = useState(false);
+  /** Sent while Silva was answering: answered in this order (on the server). */
+  const [queued, setQueued] = useState<QueuedChatMessage[]>([]);
+  const queuedRef = useRef(queued);
+  /** The queue waits until a proposed change is confirmed or cancelled. */
+  const [paused, setPaused] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [reloadModels, setReloadModels] = useState(0);
-  const abortRef = useRef<AbortController | null>(null);
   const nextIdRef = useRef(1);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const batch = useBatchUpload();
@@ -146,6 +160,9 @@ export default function ChatScreen() {
     /** From the todo widget's mic: what's said becomes a todo (in this list). */
     todo?: string;
     todoList?: string;
+    /** Open this chat (a "your answer is ready" notification). */
+    id?: string;
+    n?: string;
   }>();
   /** null = normal voice; '' = add todos to the default list; else that list. */
   const [voiceTodoList, setVoiceTodoList] = useState<string | null>(null);
@@ -185,6 +202,7 @@ export default function ChatScreen() {
     selectedModelRef.current = selectedModel;
     readAloudRef.current = readAloud;
     voiceOpenRef.current = voiceOpen;
+    queuedRef.current = queued;
   });
 
   const openSourceFile = useCallback(async (fileId: string) => {
@@ -204,22 +222,202 @@ export default function ChatScreen() {
     setChatTitle(title);
   }, []);
 
-  /** Open a saved chat (its messages come from the server). */
-  const openChat = useCallback(
-    async (id: string) => {
-      setListOpen(false);
-      if (id === chatIdRef.current) {
+  // --- answers: they run on the server, the app follows them live ----------------
+
+  /** The answer being followed: its bubble and its text so far. */
+  const runRef = useRef<{ key: string; bubbleId: number; text: string } | null>(null);
+  /** Callers waiting for one answer's text (voice mode reads it aloud). */
+  const waitersRef = useRef(new Map<string, (answer: string) => void>());
+  const followRef = useRef<{ chatId: string; controller: AbortController } | null>(null);
+  const syncRef = useRef<(id: string, followAfter: boolean) => Promise<void>>(async () => {});
+
+  const waitForAnswer = useCallback(
+    (key: string) => new Promise<string>((resolve) => waitersRef.current.set(key, resolve)),
+    [],
+  );
+
+  const settleWaiters = useCallback(() => {
+    waitersRef.current.forEach((resolve) => resolve(''));
+    waitersRef.current.clear();
+  }, []);
+
+  /** Stop following (the answers themselves go on on the server). */
+  const stopFollowing = useCallback(() => {
+    const current = followRef.current;
+    followRef.current = null;
+    current?.controller.abort();
+    runRef.current = null;
+    setIsStreaming(false);
+    settleWaiters();
+  }, [settleWaiters]);
+
+  /** An answer starts: show its question (when queued) and a live bubble. */
+  const startRun = useCallback(
+    (chatAt: string, run: RunInfo): AnswerHandlers => {
+      setStreamError(null);
+      setIsStreaming(true);
+      const queuedId = run.key.startsWith('queued:') ? Number(run.key.slice(7)) : null;
+      const waiting = queuedRef.current.find((q) => q.id === queuedId);
+      const bubbleId = nextId();
+      const userId = nextId();
+      runRef.current = { key: run.key, bubbleId, text: '' };
+      if (queuedId !== null) {
+        setQueued((prev) => prev.filter((q) => q.id !== queuedId));
+      }
+      setMessages((prev) => {
+        let next = prev;
+        if (queuedId !== null && !prev.some((m) => m.queuedId === queuedId)) {
+          const sendingIndex = prev.findIndex((m) => m.sending);
+          if (sendingIndex >= 0) {
+            next = prev.map((m, i) => (i === sendingIndex ? { ...m, sending: false, queuedId } : m));
+          } else if (waiting) {
+            next = [...prev, { id: userId, role: 'user', content: waiting.content, queuedId }];
+          }
+        }
+        return [...next, { id: bubbleId, role: 'assistant', content: '', statusText: 'Thinking…' }];
+      });
+      const update = (change: (m: ChatMessage) => ChatMessage) =>
+        setMessages((prev) => prev.map((m) => (m.id === bubbleId ? change(m) : m)));
+      return {
+        onTitle: (title) => {
+          if (chatIdRef.current === chatAt) {
+            setChatTitle(title);
+          }
+        },
+        onRecall: (recalled) => update((m) => ({ ...m, recalled })),
+        onDelta: (delta) => {
+          if (runRef.current?.bubbleId === bubbleId) {
+            runRef.current.text += delta;
+          }
+          update((m) => ({ ...m, content: m.content + delta }));
+        },
+        onTool: (status) => update((m) => ({ ...m, toolLabel: status?.label ?? null })),
+        onStatus: (text) => update((m) => ({ ...m, statusText: text })),
+        onSources: (sources) => update((m) => ({ ...m, sources })),
+        onConfirm: (action) =>
+          setMessages((prev) => [...prev, { id: nextId(), role: 'assistant', content: '', action }]),
+        onError: (detail) => setStreamError(detail),
+      };
+    },
+    [nextId],
+  );
+
+  /** An answer ended: tidy its bubble, hand its text to whoever waits, read it aloud. */
+  const endRun = useCallback((run: RunInfo) => {
+    const current = runRef.current;
+    runRef.current = null;
+    setIsStreaming(false);
+    setListRefresh((n) => n + 1);
+    if (!current) {
+      return;
+    }
+    // An answer that only proposed a change has no text: drop the empty bubble.
+    setMessages((prev) =>
+      prev
+        .map((m) =>
+          m.id === current.bubbleId
+            ? { ...m, toolLabel: null, statusText: null, stopped: run.stopped ? true : m.stopped }
+            : m,
+        )
+        .filter(
+          (m) => m.id !== current.bubbleId || m.content.length > 0 || m.stopped || m.sources?.length,
+        ),
+    );
+    const waiter = waitersRef.current.get(run.key);
+    if (waiter) {
+      waitersRef.current.delete(run.key);
+      waiter(current.text);
+    } else if (current.text && !run.stopped && readAloudRef.current && !voiceOpenRef.current) {
+      speakText(current.text).catch(() => {});
+    }
+  }, []);
+
+  /** Follow the chat's answers until its queue is empty. */
+  const follow = useCallback(
+    (id: string) => {
+      if (followRef.current?.chatId === id) {
         return;
       }
-      abortRef.current?.abort();
+      followRef.current?.controller.abort();
+      const controller = new AbortController();
+      followRef.current = { chatId: id, controller };
+      followChat(id, {
+        signal: controller.signal,
+        onRunStart: (run) => startRun(id, run),
+        onRunEnd: endRun,
+      })
+        .catch((error: unknown) => {
+          // Locking the phone drops the connection; coming back resyncs.
+          if (!controller.signal.aborted && AppState.currentState === 'active') {
+            setStreamError(error instanceof Error ? error.message : 'Lost the connection');
+          }
+        })
+        .finally(() => {
+          if (followRef.current?.controller !== controller) {
+            return;
+          }
+          followRef.current = null;
+          runRef.current = null;
+          setIsStreaming(false);
+          settleWaiters();
+          if (chatIdRef.current === id) {
+            // Reload the saved answers; follow again when a message came in
+            // just as this stream ended. (In the background: on return.)
+            void syncRef.current(id, AppState.currentState === 'active');
+          }
+        });
+    },
+    [endRun, settleWaiters, startRun],
+  );
+
+  /** Reload the chat from the server (the truth), and follow it when it's busy. */
+  const syncChat = useCallback(
+    async (id: string, followAfter: boolean) => {
+      try {
+        const chat = await getChat(id);
+        if (chatIdRef.current !== id) {
+          return;
+        }
+        setChatTitle(chat.title);
+        if (followRef.current === null) {
+          setMessages(fromStored(chat, nextId));
+        }
+        setQueued(chat.queued);
+        setPaused(chat.paused);
+        if (followAfter && (chat.answering || (chat.queued.length > 0 && !chat.paused))) {
+          follow(id);
+        }
+      } catch (error) {
+        setStreamError(error instanceof Error ? error.message : 'Could not load the chat');
+      }
+    },
+    [follow, nextId],
+  );
+  useEffect(() => {
+    syncRef.current = syncChat;
+  }, [syncChat]);
+
+  /** Open a saved chat (its messages come from the server). `force` reloads the open one. */
+  const openChat = useCallback(
+    async (id: string, force = false) => {
+      setListOpen(false);
+      if (id === chatIdRef.current && !force) {
+        return;
+      }
+      stopFollowing();
       setStreamError(null);
       setLoadingChat(true);
       try {
         const chat = await getChat(id);
         showChat(chat.id, chat.title);
         setMessages(fromStored(chat, nextId));
+        setQueued(chat.queued);
+        setPaused(chat.paused);
         if (chat.model) {
           setSelectedModel((current) => (models.includes(chat.model!) ? chat.model : current));
+        }
+        if (chat.answering || (chat.queued.length > 0 && !chat.paused)) {
+          follow(chat.id);
         }
       } catch (error) {
         setStreamError(error instanceof Error ? error.message : 'Could not open the chat');
@@ -227,16 +425,31 @@ export default function ChatScreen() {
         setLoadingChat(false);
       }
     },
-    [models, nextId, showChat],
+    [follow, models, nextId, showChat, stopFollowing],
   );
 
   const newChat = useCallback(() => {
     setListOpen(false);
-    abortRef.current?.abort();
+    stopFollowing();
     showChat(null, null);
     setMessages([]);
+    setQueued([]);
+    setPaused(false);
     setStreamError(null);
-  }, [showChat]);
+  }, [showChat, stopFollowing]);
+
+  // Back from the background (phone unlocked): the answers went on on the
+  // server — reload the chat and follow what's still running.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      const id = chatIdRef.current;
+      if (next === 'active' && id) {
+        stopFollowing();
+        void syncRef.current(id, true);
+      }
+    });
+    return () => subscription.remove();
+  }, [stopFollowing]);
 
   /** The id of the chat on screen, creating it on the server when new. */
   const ensureChat = useCallback(async (): Promise<string> => {
@@ -312,82 +525,15 @@ export default function ChatScreen() {
   );
 
   /**
-   * Stream one answer into a new assistant message. `start` makes the
-   * request with the given handlers (a reply, or the continuation after a
-   * confirmed change). A proposed change adds its card below the answer.
-   */
-  const streamAssistant = useCallback(
-    async (start: (handlers: AnswerHandlers) => Promise<void>): Promise<string> => {
-      setStreamError(null);
-      let answer = '';
-      const assistantMessage: ChatMessage = {
-        id: nextId(),
-        role: 'assistant',
-        content: '',
-        statusText: 'Thinking…',
-      };
-      setMessages((prev) => [...prev, assistantMessage]);
-      setIsStreaming(true);
-
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const assistantId = assistantMessage.id;
-      const update = (change: (m: ChatMessage) => ChatMessage) =>
-        setMessages((prev) => prev.map((m) => (m.id === assistantId ? change(m) : m)));
-      const chatAtStart = chatIdRef.current;
-
-      try {
-        await start({
-          signal: controller.signal,
-          onTitle: (title) => {
-            if (chatAtStart === null || chatIdRef.current === chatAtStart) {
-              setChatTitle(title);
-            }
-          },
-          onRecall: (recalled) => update((m) => ({ ...m, recalled })),
-          onDelta: (delta) => {
-            answer += delta;
-            update((m) => ({ ...m, content: m.content + delta }));
-          },
-          onTool: (status) => update((m) => ({ ...m, toolLabel: status?.label ?? null })),
-          onStatus: (text) => update((m) => ({ ...m, statusText: text })),
-          onSources: (sources) => update((m) => ({ ...m, sources })),
-          onConfirm: (action) =>
-            setMessages((prev) => [
-              ...prev,
-              { id: nextId(), role: 'assistant', content: '', action },
-            ]),
-        });
-      } catch (error) {
-        if (controller.signal.aborted) {
-          update((m) => ({ ...m, stopped: true }));
-        } else {
-          setStreamError(error instanceof Error ? error.message : 'Unknown error');
-        }
-      } finally {
-        // An answer that only proposed a change has no text: drop the empty bubble.
-        setMessages((prev) =>
-          prev.filter(
-            (m) => m.id !== assistantId || m.content.length > 0 || m.stopped || m.sources?.length,
-          ).map((m) => (m.id === assistantId ? { ...m, toolLabel: null, statusText: null } : m)),
-        );
-        abortRef.current = null;
-        setIsStreaming(false);
-        setListRefresh((n) => n + 1);
-      }
-      return answer;
-    },
-    [nextId],
-  );
-
-  /**
-   * Send `text` as the user's message and stream the answer. Returns the
-   * answer text. `speak`: read it aloud (the chat's speaker toggle).
+   * Send `text` as the user's message. Silva answers it on the server —
+   * after what's already queued, or first when `interrupt` (voice: stops
+   * the running answer). Returns the queue entry (await its answer with
+   * waitForAnswer(`queued:<id>`)).
    */
   const sendText = useCallback(
-    async (text: string, speak: boolean): Promise<string> => {
+    async (text: string, interrupt: boolean): Promise<QueuedChatMessage | null> => {
       if (!text) {
-        return '';
+        return null;
       }
       // A voice question can arrive before the models have loaded.
       let model = selectedModelRef.current;
@@ -400,23 +546,35 @@ export default function ChatScreen() {
           throw error;
         }
       }
-      abortRef.current?.abort();
-      const userMessage: ChatMessage = { id: nextId(), role: 'user', content: text };
-      setMessages((prev) => [...prev, userMessage]);
-      const chosen = model;
-      const answer = await streamAssistant(async (handlers) => {
-        // The server keeps the history: only the new message is sent.
-        const id = await ensureChat();
-        await streamReply({ chatId: id, model: chosen, content: text, ...handlers });
-      });
-      if (speak && answer) {
-        speakText(answer).catch((error: unknown) =>
-          setStreamError(error instanceof Error ? error.message : 'Could not read the answer aloud'),
-        );
+      setStreamError(null);
+      const id = await ensureChat();
+      const busy = followRef.current !== null || queuedRef.current.length > 0;
+      // Answered next: show it in the conversation right away; else in the queue.
+      const direct = !busy || interrupt;
+      const localId = nextId();
+      if (direct) {
+        setMessages((prev) => [...prev, { id: localId, role: 'user', content: text, sending: true }]);
       }
-      return answer;
+      let entry: QueuedChatMessage;
+      try {
+        entry = await sendChatMessage(id, { model, content: text, interrupt });
+      } catch (error) {
+        setMessages((prev) => prev.filter((m) => m.id !== localId));
+        setStreamError(error instanceof Error ? error.message : 'Could not send');
+        throw error;
+      }
+      if (direct) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === localId && m.sending ? { ...m, sending: false, queuedId: entry.id } : m)),
+        );
+      } else {
+        setQueued((prev) => [...prev, entry]);
+      }
+      follow(id);
+      setListRefresh((n) => n + 1);
+      return entry;
     },
-    [ensureChat, nextId, streamAssistant],
+    [ensureChat, follow, nextId],
   );
 
   const sendMessage = useCallback(async () => {
@@ -425,12 +583,13 @@ export default function ChatScreen() {
       return;
     }
     const text = input.trim();
-    if (!text || !selectedModel || isStreaming) {
+    if (!text || !selectedModel) {
       return;
     }
     setInput('');
-    await sendText(text, readAloudRef.current);
-  }, [batch.staged.length, sendAttachments, input, selectedModel, isStreaming, sendText]);
+    // While Silva answers, this simply joins the queue.
+    await sendText(text, false).catch(() => {});
+  }, [batch.staged.length, sendAttachments, input, selectedModel, sendText]);
 
   // --- hold to talk --------------------------------------------------------------
 
@@ -460,7 +619,8 @@ export default function ChatScreen() {
           setStreamError("Didn't catch that — hold the mic and try again.");
           return;
         }
-        await sendText(text, readAloudRef.current);
+        // Speaking interrupts: the running answer stops, this one goes first.
+        await sendText(text, true);
       } catch (error) {
         setStreamError(error instanceof Error ? error.message : 'Could not transcribe');
       } finally {
@@ -503,7 +663,8 @@ export default function ChatScreen() {
         voiceTodoList === null
           ? text
           : `Add this as a todo${voiceTodoList ? ` to my list "${voiceTodoList}"` : ''}: ${text}`;
-      const answer = await sendText(question, false);
+      const entry = await sendText(question, true);
+      const answer = entry ? await waitForAnswer(`queued:${entry.id}`) : '';
       if (answer && voiceOpenRef.current) {
         setVoicePhase('speaking');
         await speakText(answer);
@@ -513,7 +674,7 @@ export default function ChatScreen() {
     } finally {
       setVoicePhase((phase) => (phase === 'listening' ? phase : 'idle'));
     }
-  }, [sendText, stopRecording, voiceTodoList]);
+  }, [sendText, stopRecording, voiceTodoList, waitForAnswer]);
 
   // A recording that ends by itself: in voice mode the turn is done; while
   // holding the button (too long) it is sent as if released.
@@ -587,35 +748,66 @@ export default function ChatScreen() {
     setInput((current) => (current ? `${current}\n${text}` : text));
   }, []);
 
-  /** A proposed change was confirmed or cancelled: update its card, then let Silva continue. */
+  /**
+   * A proposed change was confirmed or cancelled: update its card. After a
+   * confirmation the server continues the answer by itself; then the queue
+   * goes on. `wantAnswer`: resolve with the continued answer's text.
+   */
   const onActionResolved = useCallback(
-    async (messageId: number, action: ChatAction): Promise<string> => {
+    async (messageId: number, action: ChatAction, wantAnswer = false): Promise<string> => {
       setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, action } : m)));
+      setListRefresh((n) => n + 1);
       const id = chatIdRef.current;
-      if (!id || action.status === 'cancelled') {
-        setListRefresh((n) => n + 1);
+      if (!id) {
         return '';
       }
-      const answer = await streamAssistant((handlers) =>
-        continueAnswer({ chatId: id, actionId: action.id, ...handlers }),
-      );
-      if (answer && readAloudRef.current && !voiceOpenRef.current) {
-        speakText(answer).catch(() => {});
-      }
-      return answer;
+      setPaused(false);
+      const answer =
+        wantAnswer && action.status !== 'cancelled' ? waitForAnswer(`action:${action.id}`) : null;
+      follow(id);
+      return answer ? await answer : '';
     },
-    [streamAssistant],
+    [follow, waitForAnswer],
   );
 
   const stopStreaming = useCallback(() => {
-    abortRef.current?.abort();
+    const id = chatIdRef.current;
+    if (id) {
+      stopAnswer(id).catch((error: unknown) =>
+        setStreamError(error instanceof Error ? error.message : 'Could not stop'),
+      );
+    }
   }, []);
+
+  /** Take a message out of the queue. */
+  const onRemoveQueued = useCallback(async (queuedId: number) => {
+    const id = chatIdRef.current;
+    setQueued((prev) => prev.filter((q) => q.id !== queuedId));
+    if (id) {
+      // Already being answered? Then the reload shows it in the chat.
+      await removeQueued(id, queuedId).catch(() => syncRef.current(id, false));
+    }
+  }, []);
+
+  // A notification ("your answer is ready") opens its chat: each new link once.
+  const linkKey = params.id ? `${params.id}:${params.n ?? ''}` : null;
+  const openedLinkRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkKey || linkKey === openedLinkRef.current) {
+      return;
+    }
+    const id = linkKey.split(':')[0];
+    const timer = setTimeout(() => {
+      openedLinkRef.current = linkKey;
+      void openChat(id, true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [linkKey, openChat]);
 
   const hasAttachments = batch.staged.length > 0;
   /** The mic takes the Send button's place while there is nothing to send. */
   const showMic = !hasAttachments && (input.trim().length === 0 || recording);
-  const canSend =
-    !isStreaming && (hasAttachments || (input.trim().length > 0 && selectedModel !== null));
+  const canSend = hasAttachments || (input.trim().length > 0 && selectedModel !== null);
 
   return (
     <ThemedView style={styles.container}>
@@ -789,6 +981,24 @@ export default function ChatScreen() {
               }
               contentContainerStyle={styles.messageList}
               keyboardShouldPersistTaps="handled"
+              ListFooterComponent={
+                queued.length > 0 ? (
+                  <View style={styles.queuedList}>
+                    {queued.map((entry) => (
+                      <QueuedBubble
+                        key={entry.id}
+                        text={entry.content}
+                        onRemove={() => void onRemoveQueued(entry.id)}
+                      />
+                    ))}
+                    <ThemedText type="small" themeColor="textSecondary" style={styles.queuedHint}>
+                      {paused
+                        ? 'Waiting until you confirm or cancel the change above.'
+                        : 'Silva answers these in order, also when you lock your phone.'}
+                    </ThemedText>
+                  </View>
+                ) : undefined
+              }
               ListEmptyComponent={
                 <ThemedText type="small" themeColor="textSecondary" style={styles.emptyHint}>
                   {loadingChat
@@ -882,13 +1092,13 @@ export default function ChatScreen() {
                         : 'Waiting for models…'
                 }
                 placeholderTextColor={theme.textSecondary}
-                editable={!isStreaming && (selectedModel !== null || hasAttachments)}
+                editable={selectedModel !== null || hasAttachments}
                 onSubmitEditing={sendMessage}
                 returnKeyType="send"
                 style={[styles.input, { color: theme.text }]}
               />
               )}
-              {isStreaming ? (
+              {isStreaming && input.trim().length === 0 && !hasAttachments ? (
                 <Pressable
                   onPress={stopStreaming}
                   style={({ pressed }) => [
@@ -947,7 +1157,7 @@ export default function ChatScreen() {
                   return;
                 }
                 setVoicePhase('thinking');
-                void onActionResolved(voiceActionMessage.id, action)
+                void onActionResolved(voiceActionMessage.id, action, true)
                   .then(async (answer) => {
                     if (answer && voiceOpenRef.current) {
                       setVoicePhase('speaking');
@@ -1228,6 +1438,11 @@ const styles = StyleSheet.create({
     padding: Spacing.two,
     gap: Spacing.two,
   },
+  queuedList: { gap: Spacing.two },
+  queuedBubble: { borderWidth: StyleSheet.hairlineWidth, borderStyle: 'dashed', gap: Spacing.one },
+  queuedHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  queuedLabel: { flex: 1 },
+  queuedHint: { alignSelf: 'flex-end', paddingHorizontal: Spacing.two },
   bubbleGroup: {
     gap: Spacing.two,
   },
@@ -1317,6 +1532,33 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 });
+
+/** A message waiting in the queue, with ✕ to take it out. */
+function QueuedBubble({ text, onRemove }: { text: string; onRemove: () => void }) {
+  const theme = useTheme();
+  return (
+    <View style={styles.bubbleGroup}>
+      <ThemedView
+        style={[
+          styles.bubble,
+          styles.userBubble,
+          styles.queuedBubble,
+          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+        ]}>
+        <View style={styles.queuedHeader}>
+          <Icon name="waiting" size={14} color={theme.textSecondary} />
+          <ThemedText type="small" themeColor="textSecondary" style={styles.queuedLabel}>
+            Queued
+          </ThemedText>
+          <Pressable onPress={onRemove} hitSlop={Spacing.two} accessibilityLabel="Remove from the queue">
+            <Icon name="close" size={16} color={theme.textSecondary} />
+          </Pressable>
+        </View>
+        <ThemedText>{text}</ThemedText>
+      </ThemedView>
+    </View>
+  );
+}
 
 function MessageBubble({
   message,

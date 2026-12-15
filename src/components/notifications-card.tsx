@@ -21,6 +21,7 @@ const DESCRIPTIONS: Record<Channel, string> = {
   Reminders: 'Todos when they are due, appointments 30 min before',
   Briefing: 'Your day at a glance every morning',
   Files: 'Test messages and file updates',
+  Chat: 'Answers that finished while the app was closed',
 };
 
 /** Settings card: turn Silva's notifications on/off per channel, and test them. */

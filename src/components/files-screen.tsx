@@ -21,6 +21,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
+  acceptSuggestions,
   browseFiles,
   fileContentUrl,
   getFile,
@@ -104,7 +105,41 @@ export function FilesScreen({
   const [selected, setSelected] = useState<FileRecord | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  const { files: questions } = useOpenQuestions();
+  const { files: questions, total: waiting } = useOpenQuestions();
+  const [acceptState, setAcceptState] = useState<'idle' | 'confirm' | 'busy'>('idle');
+  const [acceptMessage, setAcceptMessage] = useState<string | null>(null);
+
+  const acceptAll = async () => {
+    if (acceptState === 'idle') {
+      setAcceptState('confirm');
+      return;
+    }
+    if (acceptState !== 'confirm') {
+      return;
+    }
+    setAcceptState('busy');
+    setAcceptMessage(null);
+    try {
+      const result = await acceptSuggestions();
+      const parts = [`Filed ${result.accepted} file${result.accepted === 1 ? '' : 's'}`];
+      if (result.created_folders.length > 0) {
+        parts.push(`new folders: ${result.created_folders.join(', ')}`);
+      }
+      if (result.skipped.length > 0) {
+        parts.push(`${result.skipped.length} without a suggestion still wait`);
+      }
+      if (result.failed.length > 0) {
+        parts.push(`${result.failed.length} failed`);
+      }
+      setAcceptMessage(`${parts.join(' · ')}.`);
+    } catch (cause) {
+      setAcceptMessage(cause instanceof Error ? cause.message : 'Could not file them');
+    } finally {
+      setAcceptState('idle');
+      await refreshQuestions();
+      reload();
+    }
+  };
 
   // Debounce the search box so we do not hit the API on every keystroke.
   useEffect(() => {
@@ -264,8 +299,17 @@ export function FilesScreen({
   })();
 
   const visibleQuestions = showAllQuestions ? questions : questions.slice(0, QUESTIONS_PREVIEW);
+  const acceptNotice = acceptMessage ? (
+    <Pressable onPress={() => setAcceptMessage(null)} style={styles.section}>
+      <ThemedText type="small" themeColor="textSecondary">
+        {acceptMessage}
+      </ThemedText>
+    </Pressable>
+  ) : null;
   const questionsSection =
-    questions.length > 0 ? (
+    questions.length === 0 ? (
+      acceptNotice
+    ) : (
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <Icon name="question" size={18} color={theme.warning} />
@@ -274,10 +318,31 @@ export function FilesScreen({
           </ThemedText>
           <View style={[styles.countBadge, { backgroundColor: theme.warningSoft }]}>
             <ThemedText type="smallBold" style={[styles.countBadgeText, { color: theme.warning }]}>
-              {questions.length}
+              {waiting}
             </ThemedText>
           </View>
         </View>
+        <Pressable
+          onPress={() => void acceptAll()}
+          disabled={acceptState === 'busy'}
+          hitSlop={Spacing.two}
+          style={({ pressed }) => [styles.acceptAll, pressed && { opacity: 0.6 }]}>
+          {acceptState === 'busy' ? <ActivityIndicator size="small" color={theme.accent} /> : null}
+          <ThemedText type="smallBold" style={{ color: acceptState === 'confirm' ? theme.warning : theme.accent }}>
+            {acceptState === 'confirm'
+              ? `Tap again to file all ${waiting} in their suggested folder`
+              : acceptState === 'busy'
+                ? 'Filing…'
+                : `Accept all suggestions (${waiting})`}
+          </ThemedText>
+        </Pressable>
+        {acceptState === 'confirm' ? (
+          <Pressable onPress={() => setAcceptState('idle')} hitSlop={Spacing.two}>
+            <ThemedText type="small" themeColor="textSecondary">
+              Cancel
+            </ThemedText>
+          </Pressable>
+        ) : null}
         {visibleQuestions.map((file) => (
           <QuestionCard key={file.id} file={file} onAnswered={() => reload()} />
         ))}
@@ -287,12 +352,13 @@ export function FilesScreen({
             hitSlop={Spacing.two}
             style={styles.showAll}>
             <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              {showAllQuestions ? 'Show fewer' : `Show all ${questions.length}`}
+              {showAllQuestions ? 'Show fewer' : `Show all ${questions.length}${waiting > questions.length ? ` of ${waiting}` : ''}`}
             </ThemedText>
           </Pressable>
         ) : null}
+        {acceptNotice}
       </View>
-    ) : null;
+    );
 
   const browseHeader = (
     <View style={styles.browseHeader}>
@@ -699,6 +765,7 @@ const styles = StyleSheet.create({
   },
   countBadgeText: { fontSize: 13 },
   showAll: { alignSelf: 'center', paddingVertical: Spacing.one },
+  acceptAll: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingVertical: Spacing.one },
   crumbs: { alignItems: 'center', gap: Spacing.one },
   crumb: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   crumbPill: {

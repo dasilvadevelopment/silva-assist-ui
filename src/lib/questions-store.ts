@@ -16,12 +16,15 @@ import { listFiles, type FileRecord } from '@/lib/files-api';
 const REFRESH_INTERVAL_MS = 30_000;
 
 interface QuestionsState {
+  /** Up to 200 waiting files (oldest batch the API returns). */
   files: FileRecord[];
+  /** How many files are waiting in all (may be more than `files`). */
+  total: number;
   loaded: boolean;
   error: string | null;
 }
 
-let state: QuestionsState = { files: [], loaded: false, error: null };
+let state: QuestionsState = { files: [], total: 0, loaded: false, error: null };
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let inFlight: Promise<void> | null = null;
@@ -35,7 +38,7 @@ function emit(next: QuestionsState) {
 export function refreshQuestions(): Promise<void> {
   inFlight ??= listFiles({ status: 'needs_review', limit: 200 })
     .then(
-      (page) => emit({ files: page.items, loaded: true, error: null }),
+      (page) => emit({ files: page.items, total: page.total, loaded: true, error: null }),
       (error: unknown) =>
         emit({
           ...state,
@@ -51,7 +54,8 @@ export function refreshQuestions(): Promise<void> {
 
 /** Drop an answered file right away (before the next refresh confirms it). */
 export function markAnswered(fileId: string) {
-  emit({ ...state, files: state.files.filter((file) => file.id !== fileId) });
+  const files = state.files.filter((file) => file.id !== fileId);
+  emit({ ...state, files, total: Math.max(0, state.total - (state.files.length - files.length)) });
 }
 
 function subscribe(listener: () => void) {

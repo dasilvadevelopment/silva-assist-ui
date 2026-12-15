@@ -388,6 +388,35 @@ export async function answerFile(
   return (await response.json()) as FileRecord;
 }
 
+/** Result of {@link acceptSuggestions} (mirrors `AcceptSuggestionsResult`). */
+export interface AcceptSuggestionsResult {
+  accepted: number;
+  /** Waiting files without a suggested folder; they keep waiting. */
+  skipped: string[];
+  failed: { id: string; error: string }[];
+  created_folders: string[];
+}
+
+/**
+ * Put waiting files in their suggested folder (`file.category`), as if each
+ * question was answered with it (`POST /api/files/accept-suggestions`).
+ * Without ids: every file waiting for input. New folders are created.
+ */
+export async function acceptSuggestions(fileIds?: string[]): Promise<AcceptSuggestionsResult> {
+  let response: Response;
+  try {
+    response = await apiFetch(`${API_BASE_URL}/api/files/accept-suggestions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_ids: fileIds ?? null }),
+    });
+  } catch (error) {
+    throw unreachableError(error);
+  }
+  await assertOk(response);
+  return (await response.json()) as AcceptSuggestionsResult;
+}
+
 /** What a folder in the Files tab is (mirrors `FolderOut.kind`). */
 export type FolderKind = 'category' | 'subcategory' | 'city' | 'inbox' | 'folder';
 

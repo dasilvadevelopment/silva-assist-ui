@@ -29,7 +29,7 @@ export function ChatMenu({
   onNavigate?: () => void;
 }) {
   const theme = useTheme();
-  const openQuestions = useOpenQuestions().files.length;
+  const openQuestions = useOpenQuestions().total;
 
   const go = (href: '/files' | '/files?search=1' | '/mail') => {
     onNavigate?.();
