@@ -11,7 +11,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 type Pane = 'training' | 'food';
 
-/** Health: Training (workouts, PRs, programs) and Food (calories, water, weight). */
+/** Health: Training (workouts, PRs, templates) and Food (calories, water, weight). */
 export default function HealthTab() {
   const theme = useTheme();
   // The tab stays mounted, so the chosen pane is kept while the app runs.

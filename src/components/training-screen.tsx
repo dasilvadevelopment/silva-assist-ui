@@ -28,33 +28,39 @@ import { ThemedText } from '@/components/themed-text';
 import { BottomTabInset, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
-  activateProgram,
   createExercise,
+  createTemplate,
   deleteSet,
+  deleteTemplate,
   deleteWorkout,
   getExercises,
   getExerciseStats,
-  getPrograms,
   getRecords,
+  getTemplate,
+  getTemplates,
   getTrainingToday,
   getWorkouts,
   kg,
   quickLog,
+  reorderTemplates,
   round,
+  saveWorkoutAsTemplate,
   setLabel,
   startWorkout,
   updateSet,
+  updateTemplate,
   updateWorkout,
   type Exercise,
   type ExerciseStats,
   type LogResult,
   type PlanPreview,
   type PlanSlot,
-  type Program,
   type RecordRow,
+  type TemplateSlotInput,
   type Workout,
   type WorkoutSet,
   type WorkoutSummary,
+  type WorkoutTemplate,
 } from '@/lib/health-api';
 import { getBodyDays, hoursMinutes, type BodyDay } from '@/lib/health-connect';
 
@@ -64,7 +70,7 @@ const RIR_CHOICES = [0, 1, 2, 3, 4, 5];
 /**
  * Health → Training: today's workout (plan with suggested weights, logged
  * sets, quick entry in gym notation), PRs per exercise, recent workouts,
- * programs and the exercise list.
+ * workout templates (versioned, done in rotation) and the exercise list.
  */
 export function TrainingScreen() {
   const theme = useTheme();
@@ -72,7 +78,7 @@ export function TrainingScreen() {
   const [next, setNext] = useState<PlanPreview | null>(null);
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [recent, setRecent] = useState<WorkoutSummary[]>([]);
-  const [programs, setPrograms] = useState<Program[]>([]);
+  const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
   const [watch, setWatch] = useState<BodyDay | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,20 +94,24 @@ export function TrainingScreen() {
   const [statsFor, setStatsFor] = useState<{ id: number; name: string } | null>(null);
   const [exercisesOpen, setExercisesOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [startTemplate, setStartTemplate] = useState<number | null>(null);
+  const [templateOpen, setTemplateOpen] = useState<number | 'new' | null>(null);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [today, recordRows, workouts, programRows] = await Promise.all([
+      const [today, recordRows, workouts, templateRows] = await Promise.all([
         getTrainingToday(),
         getRecords(),
         getWorkouts(6),
-        getPrograms(),
+        getTemplates(),
       ]);
       setWorkout(today.session);
       setNext(today.next);
       setRecords(recordRows);
       setRecent(workouts.filter((w) => w.id !== today.session?.id).slice(0, 5));
-      setPrograms(programRows);
+      setTemplates(templateRows);
       setError(null);
       getBodyDays(2).then(
         (body) => setWatch(body.days.filter((d) => d.sleep_minutes !== null || d.steps !== null).pop() ?? null),
@@ -195,7 +205,24 @@ export function TrainingScreen() {
     setEntry(weight ? `${slot.exercise.toLowerCase()} ${kg(weight)}x${reps} @` : `${slot.exercise.toLowerCase()} `);
   };
 
-  const activeProgram = programs.find((p) => p.active) ?? null;
+  const rotation = templates.filter((t) => !t.archived);
+  const archived = templates.filter((t) => t.archived);
+
+  /** Move a template one place up or down in the rotation. */
+  const move = async (index: number, delta: number) => {
+    const ids = rotation.map((t) => t.id);
+    const target = index + delta;
+    if (target < 0 || target >= ids.length) {
+      return;
+    }
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    try {
+      await reorderTemplates(ids);
+      await load();
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
 
   if (!loaded) {
     return <ActivityIndicator style={styles.loading} />;
@@ -215,7 +242,12 @@ export function TrainingScreen() {
           <Card>
             <View style={ui.row}>
               <View style={ui.flex}>
-                <ThemedText type="smallBold">{workout.name ?? 'Workout'}</ThemedText>
+                <ThemedText type="smallBold">
+                  {workout.name ?? 'Workout'}
+                  {workout.template_version ? (
+                    <ThemedText type="small" themeColor="textSecondary">{`  v${workout.template_version}`}</ThemedText>
+                  ) : null}
+                </ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
                   Today · {workout.exercises.reduce((n, g) => n + g.working_sets, 0)} working sets
                 </ThemedText>
@@ -281,25 +313,47 @@ export function TrainingScreen() {
               </View>
             ))}
 
-            <Pressable onPress={() => void removeWorkout()} hitSlop={Spacing.two}>
-              <ThemedText type="small" style={{ color: theme.danger }}>
-                {confirmDelete ? 'Tap again to delete this workout' : 'Delete workout'}
-              </ThemedText>
-            </Pressable>
+            <View style={styles.workoutActions}>
+              {workout.exercises.some((g) => g.working_sets > 0) ? (
+                <Pressable onPress={() => setSaveAsOpen(true)} hitSlop={Spacing.two}>
+                  <ThemedText type="small" style={{ color: theme.accent }}>
+                    Save as template
+                  </ThemedText>
+                </Pressable>
+              ) : null}
+              <Pressable onPress={() => void removeWorkout()} hitSlop={Spacing.two}>
+                <ThemedText type="small" style={{ color: theme.danger }}>
+                  {confirmDelete ? 'Tap again to delete this workout' : 'Delete workout'}
+                </ThemedText>
+              </Pressable>
+            </View>
           </Card>
         ) : next ? (
           <Card>
-            <ThemedText type="smallBold">Next: {next.name}</ThemedText>
+            <ThemedText type="smallBold">
+              Next: {next.name}
+              {next.version ? (
+                <ThemedText type="small" themeColor="textSecondary">{`  v${next.version}`}</ThemedText>
+              ) : null}
+            </ThemedText>
             {next.exercises.map((slot) => (
               <PlanRow key={slot.id} slot={slot} />
             ))}
-            <Button label="Start workout" primary onPress={() => setStartOpen(true)} />
+            <Button
+              label="Start workout"
+              primary
+              onPress={() => {
+                setStartTemplate(next.template_id);
+                setStartOpen(true);
+              }}
+            />
           </Card>
         ) : (
           <Notice
             text={
-              'No active program yet. Ask Silva in Chat to build one (“make a 4-day powerlifting ' +
-              'program, Mon/Tue/Thu/Fri”), or just log sets below — a workout starts by itself.'
+              'No workout templates yet. Add one under Workout templates, tell Silva in Chat (“squat, ' +
+              'RDL, leg press, lunges and calf raises are my squat day”), or just log sets below — a ' +
+              'workout starts by itself and you can save it as a template afterwards.'
             }
           />
         )}
@@ -401,33 +455,61 @@ export function TrainingScreen() {
           </>
         ) : null}
 
-        <SectionTitle title="Programs" />
-        {programs.length === 0 ? (
+        <SectionTitle title="Workout templates" action="New" onAction={() => setTemplateOpen('new')} />
+        {rotation.length === 0 ? (
           <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
-            Build or change programs by asking Silva in Chat — e.g. “add a back-off set to bench
-            day” or “make Friday a deadlift day”.
+            A template is a workout you repeat (“Squat day”). Templates are done in rotation: after
+            the last one comes the first again. Changing one keeps the old version.
           </ThemedText>
         ) : (
-          programs.map((program) => (
-            <ProgramCard
-              key={program.id}
-              program={program}
-              onActivate={async () => {
-                await activateProgram(program.id).catch((cause: unknown) => setError(messageOf(cause)));
-                await load();
-              }}
-            />
-          ))
+          <Card>
+            {rotation.map((template, index) => (
+              <TemplateRow
+                key={template.id}
+                template={template}
+                isNext={!workout && next?.template_id === template.id}
+                onOpen={() => setTemplateOpen(template.id)}
+                onUp={index > 0 ? () => void move(index, -1) : undefined}
+                onDown={index < rotation.length - 1 ? () => void move(index, 1) : undefined}
+              />
+            ))}
+          </Card>
         )}
-        {activeProgram ? (
-          <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
-            Change the program by asking Silva in Chat.
-          </ThemedText>
+        {archived.length > 0 ? (
+          <>
+            <Pressable onPress={() => setShowArchived(!showArchived)} hitSlop={Spacing.two}>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
+                {showArchived ? 'Hide archived' : `Archived (${archived.length})`}
+              </ThemedText>
+            </Pressable>
+            {showArchived ? (
+              <Card>
+                {archived.map((template) => (
+                  <TemplateRow key={template.id} template={template} onOpen={() => setTemplateOpen(template.id)} />
+                ))}
+              </Card>
+            ) : null}
+          </>
         ) : null}
+        <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
+          Or ask Silva in Chat: “swap leg press for hack squat on squat day”.
+        </ThemedText>
       </ScrollView>
 
       {startOpen ? (
         <Sheet title="How energized do you feel?" onClose={() => setStartOpen(false)}>
+          {rotation.length > 1 ? (
+            <View style={ui.wrap}>
+              {rotation.map((template) => (
+                <Chip
+                  key={template.id}
+                  label={template.name}
+                  selected={startTemplate === template.id}
+                  onPress={() => setStartTemplate(template.id)}
+                />
+              ))}
+            </View>
+          ) : null}
           {[5, 4, 3, 2, 1].map((value) => (
             <Button
               key={value}
@@ -435,7 +517,9 @@ export function TrainingScreen() {
               onPress={async () => {
                 setStartOpen(false);
                 try {
-                  setWorkout(await startWorkout({ program_day: next?.program_day_id, energy: value }));
+                  setWorkout(
+                    await startWorkout({ template: startTemplate ?? next?.template_id, energy: value }),
+                  );
                   await load();
                 } catch (cause) {
                   setError(messageOf(cause));
@@ -470,6 +554,23 @@ export function TrainingScreen() {
       {statsFor ? <StatsSheet exercise={statsFor} onClose={() => setStatsFor(null)} /> : null}
 
       {exercisesOpen ? <ExercisesSheet onClose={() => setExercisesOpen(false)} /> : null}
+
+      {templateOpen !== null ? (
+        <TemplateSheet
+          templateId={templateOpen === 'new' ? null : templateOpen}
+          onClose={() => setTemplateOpen(null)}
+          onChanged={() => void load()}
+        />
+      ) : null}
+
+      {saveAsOpen && workout ? (
+        <SaveAsTemplateSheet
+          workout={workout}
+          templates={templates}
+          onClose={() => setSaveAsOpen(false)}
+          onSaved={() => void load()}
+        />
+      ) : null}
     </>
   );
 }
@@ -533,43 +634,445 @@ function PlanRow({ slot, onPress }: { slot: PlanSlot; onPress?: () => void }) {
   );
 }
 
-function ProgramCard({ program, onActivate }: { program: Program; onActivate: () => void }) {
-  const theme = useTheme();
-  const [open, setOpen] = useState(program.active);
+function slotSummary(slots: PlanSlot[]): string {
+  return slots.map((s) => `${s.exercise} ${s.sets}×${s.reps}`).join(' · ');
+}
+
+function statusText(template: WorkoutTemplate): string {
+  switch (template.status) {
+    case 'created':
+      return `Created “${template.name}”.`;
+    case 'new_version':
+      return `Saved as v${template.version}. Earlier versions stay in the history.`;
+    case 'updated':
+      return 'Saved. The plan itself didn’t change, so no new version.';
+    case 'unchanged':
+      return 'Nothing changed.';
+    default:
+      return 'Saved.';
+  }
+}
+
+function ArrowButton({ label, onPress }: { label: string; onPress?: () => void }) {
   return (
-    <Card>
-      <Pressable onPress={() => setOpen(!open)} style={ui.row}>
-        <ThemedText type="smallBold" style={ui.flex}>
-          {program.name}
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      hitSlop={Spacing.one}
+      style={({ pressed }) => [(!onPress || pressed) && ui.pressed]}>
+      <ThemedText themeColor="textSecondary" style={styles.arrow}>
+        {label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
+function TemplateRow({
+  template,
+  isNext = false,
+  onOpen,
+  onUp,
+  onDown,
+}: {
+  template: WorkoutTemplate;
+  isNext?: boolean;
+  onOpen: () => void;
+  onUp?: () => void;
+  onDown?: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.templateRow}>
+      <Pressable onPress={onOpen} style={({ pressed }) => [ui.flex, pressed && ui.pressed]}>
+        <ThemedText type="smallBold">
+          {template.name}
+          <ThemedText type="small" themeColor="textSecondary">{`  v${template.version ?? 1}`}</ThemedText>
+          {isNext ? <ThemedText type="smallBold" style={{ color: theme.success }}>{'  next'}</ThemedText> : null}
         </ThemedText>
-        {program.active ? (
-          <ThemedText type="smallBold" style={{ color: theme.success }}>
-            Active
-          </ThemedText>
-        ) : (
-          <Pressable onPress={onActivate} hitSlop={Spacing.two}>
-            <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              Make active
-            </ThemedText>
-          </Pressable>
-        )}
+        <ThemedText type="small" themeColor="textSecondary">
+          {slotSummary(template.exercises)}
+        </ThemedText>
       </Pressable>
-      {open
-        ? program.days.map((day) => (
-            <View key={day.id} style={styles.programDay}>
-              <ThemedText type="small" style={styles.programDayTitle}>
-                {day.weekday_name ? `${day.weekday_name} · ` : ''}
-                {day.name}
+      {onUp || onDown ? (
+        <View style={styles.arrows}>
+          <ArrowButton label="↑" onPress={onUp} />
+          <ArrowButton label="↓" onPress={onDown} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** One template: current plan, archive/delete, and every version with what changed. */
+function TemplateSheet({
+  templateId,
+  onClose,
+  onChanged,
+}: {
+  templateId: number | null;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const theme = useTheme();
+  const [template, setTemplate] = useState<WorkoutTemplate | null>(null);
+  const [editing, setEditing] = useState(templateId === null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [openVersion, setOpenVersion] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (templateId !== null) {
+      getTemplate(templateId).then(setTemplate, (cause: unknown) => setError(messageOf(cause)));
+    }
+  }, [templateId]);
+
+  const saved = async (result: WorkoutTemplate) => {
+    setEditing(false);
+    setMessage(statusText(result));
+    onChanged();
+    try {
+      setTemplate(await getTemplate(result.id));
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+
+  const toggleArchived = async () => {
+    if (!template) {
+      return;
+    }
+    try {
+      const result = await updateTemplate(template.id, { archived: !template.archived });
+      setTemplate(result);
+      setMessage(result.archived ? 'Archived: out of the rotation, history kept.' : 'Back in the rotation.');
+      onChanged();
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+
+  const remove = async () => {
+    if (!template) {
+      return;
+    }
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    try {
+      await deleteTemplate(template.id);
+      onChanged();
+      onClose();
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+
+  return (
+    <Sheet title={template?.name ?? (templateId === null ? 'New template' : 'Template')} onClose={onClose}>
+      {error ? <Notice text={error} tone="danger" /> : null}
+      {message ? <Notice text={message} /> : null}
+      {editing ? (
+        <TemplateEditor
+          template={template}
+          onSaved={(result) => void saved(result)}
+          onCancel={templateId === null ? onClose : () => setEditing(false)}
+        />
+      ) : template ? (
+        <>
+          <Card>
+            <ThemedText type="small" themeColor="textSecondary">
+              {`v${template.version ?? 1} · ${template.archived ? 'archived' : 'in the rotation'}`}
+            </ThemedText>
+            {template.notes ? <ThemedText type="small">{template.notes}</ThemedText> : null}
+            {template.exercises.map((slot) => (
+              <ThemedText key={slot.id} type="small">
+                {`${slot.exercise}  ${slot.sets}×${slot.reps} @${slot.rir}`}
+                {slot.notes ? (
+                  <ThemedText type="small" themeColor="textSecondary">{`  ${slot.notes}`}</ThemedText>
+                ) : null}
               </ThemedText>
-              {day.exercises.map((slot) => (
-                <ThemedText key={slot.id} type="small" themeColor="textSecondary">
-                  {`${slot.exercise}  ${slot.sets}×${slot.reps} @${slot.rir}`}
-                </ThemedText>
+            ))}
+          </Card>
+          <View style={ui.wrap}>
+            <Button
+              label="Edit"
+              primary
+              onPress={() => {
+                setMessage(null);
+                setEditing(true);
+              }}
+            />
+            <Button label={template.archived ? 'Unarchive' : 'Archive'} onPress={() => void toggleArchived()} />
+            <Button label={confirmDelete ? 'Tap again to delete' : 'Delete'} danger onPress={() => void remove()} />
+          </View>
+          {template.versions && template.versions.length > 0 ? (
+            <>
+              <SectionTitle title="Versions" />
+              {template.versions.map((version) => (
+                <Pressable
+                  key={version.id}
+                  onPress={() => setOpenVersion(openVersion === version.id ? null : version.id)}
+                  style={({ pressed }) => [styles.versionRow, { borderColor: theme.border }, pressed && ui.pressed]}>
+                  <ThemedText type="smallBold">
+                    {`v${version.number}`}
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {version.created_at ? `  ${version.created_at.slice(0, 10)}` : ''}
+                    </ThemedText>
+                  </ThemedText>
+                  {version.note ? <ThemedText type="small">{version.note}</ThemedText> : null}
+                  {version.changes.length > 0 ? (
+                    version.changes.map((change) => (
+                      <ThemedText key={change} type="small" themeColor="textSecondary">
+                        {`• ${change}`}
+                      </ThemedText>
+                    ))
+                  ) : version.number === 1 ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      First version
+                    </ThemedText>
+                  ) : null}
+                  {openVersion === version.id
+                    ? version.exercises.map((slot) => (
+                        <ThemedText key={slot.id} type="small">
+                          {`${slot.exercise}  ${slot.sets}×${slot.reps} @${slot.rir}`}
+                        </ThemedText>
+                      ))
+                    : null}
+                </Pressable>
               ))}
-            </View>
-          ))
-        : null}
-    </Card>
+            </>
+          ) : null}
+        </>
+      ) : !error ? (
+        <ActivityIndicator />
+      ) : null}
+    </Sheet>
+  );
+}
+
+interface SlotDraft {
+  key: number;
+  exercise: string;
+  sets: string;
+  reps: string;
+  rir: string;
+  increment_kg: number | null;
+  start_weight_kg: number | null;
+  notes: string | null;
+}
+
+let draftKey = 0;
+
+function draftOf(slot?: PlanSlot): SlotDraft {
+  draftKey += 1;
+  return {
+    key: draftKey,
+    exercise: slot?.exercise ?? '',
+    sets: String(slot?.sets ?? 3),
+    reps: slot?.reps ?? '8-12',
+    rir: slot?.rir ?? '1-2',
+    increment_kg: slot?.increment_kg ?? null,
+    start_weight_kg: slot?.start_weight_kg ?? null,
+    notes: slot?.notes ?? null,
+  };
+}
+
+/** Create a template, or change one (a changed plan is saved as a new version). */
+function TemplateEditor({
+  template,
+  onSaved,
+  onCancel,
+}: {
+  template: WorkoutTemplate | null;
+  onSaved: (template: WorkoutTemplate) => void;
+  onCancel: () => void;
+}) {
+  const theme = useTheme();
+  const [name, setName] = useState(template?.name ?? '');
+  const [notes, setNotes] = useState(template?.notes ?? '');
+  const [rows, setRows] = useState<SlotDraft[]>(() =>
+    template && template.exercises.length > 0 ? template.exercises.map(draftOf) : [draftOf()],
+  );
+  const [changeNote, setChangeNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const patch = (key: number, fields: Partial<SlotDraft>) =>
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...fields } : row)));
+
+  const moveRow = (index: number, delta: number) =>
+    setRows((current) => {
+      const target = index + delta;
+      if (target < 0 || target >= current.length) {
+        return current;
+      }
+      const copy = current.slice();
+      [copy[index], copy[target]] = [copy[target], copy[index]];
+      return copy;
+    });
+
+  const save = async () => {
+    const exercises: TemplateSlotInput[] = rows
+      .filter((row) => row.exercise.trim())
+      .map((row) => ({
+        exercise: row.exercise.trim(),
+        sets: Math.min(20, Math.max(1, Math.round(toNumber(row.sets) ?? 3))),
+        reps: row.reps.trim() || '5',
+        rir: row.rir.trim() || '2-3',
+        increment_kg: row.increment_kg,
+        start_weight_kg: row.start_weight_kg,
+        notes: row.notes,
+      }));
+    if (!name.trim() || exercises.length === 0) {
+      setError('Give the template a name and at least one exercise.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const result = template
+        ? await updateTemplate(template.id, {
+            name: name.trim(),
+            notes: notes.trim() || null,
+            exercises,
+            change_note: changeNote.trim() || undefined,
+          })
+        : await createTemplate({ name: name.trim(), notes: notes.trim() || undefined, exercises });
+      onSaved(result);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <Field label="Name" value={name} onChange={setName} placeholder="e.g. Squat day" />
+      {rows.map((row, index) => (
+        <View key={row.key} style={[styles.slotEditor, { borderColor: theme.border }]}>
+          <View style={ui.row}>
+            <Field
+              value={row.exercise}
+              onChange={(value) => patch(row.key, { exercise: value })}
+              placeholder="Exercise, e.g. rdl"
+              style={ui.flex}
+            />
+            <ArrowButton label="↑" onPress={index > 0 ? () => moveRow(index, -1) : undefined} />
+            <ArrowButton label="↓" onPress={index < rows.length - 1 ? () => moveRow(index, 1) : undefined} />
+            <ArrowButton
+              label="✕"
+              onPress={
+                rows.length > 1 ? () => setRows((current) => current.filter((r) => r.key !== row.key)) : undefined
+              }
+            />
+          </View>
+          <View style={ui.row}>
+            <Field
+              label="Sets"
+              value={row.sets}
+              onChange={(value) => patch(row.key, { sets: value })}
+              numeric
+              style={ui.flex}
+            />
+            <Field label="Reps" value={row.reps} onChange={(value) => patch(row.key, { reps: value })} style={ui.flex} />
+            <Field label="RIR" value={row.rir} onChange={(value) => patch(row.key, { rir: value })} style={ui.flex} />
+          </View>
+        </View>
+      ))}
+      <Button label="Add exercise" onPress={() => setRows((current) => [...current, draftOf()])} />
+      <ThemedText type="small" themeColor="textSecondary">
+        Reps and RIR: one number (“5”) or a range (“6-8”). Names may be short (“rdl”, “bss”).
+      </ThemedText>
+      {template ? (
+        <Field
+          label="What changed? (optional)"
+          value={changeNote}
+          onChange={setChangeNote}
+          placeholder="e.g. RDL bothered my back"
+        />
+      ) : null}
+      <Field label="Notes (optional)" value={notes} onChange={setNotes} />
+      {error ? <Notice text={error} tone="danger" /> : null}
+      <View style={ui.wrap}>
+        <Button label={saving ? 'Saving…' : 'Save'} primary disabled={saving} onPress={() => void save()} />
+        <Button label="Cancel" onPress={onCancel} />
+      </View>
+    </>
+  );
+}
+
+/** Turn what was logged in a workout into a template, or a new version of one. */
+function SaveAsTemplateSheet({
+  workout,
+  templates,
+  onClose,
+  onSaved,
+}: {
+  workout: Workout;
+  templates: WorkoutTemplate[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const fromTemplate = templates.find((t) => t.id === workout.template_id) ?? null;
+  const [name, setName] = useState(fromTemplate?.name ?? workout.name ?? '');
+  const [changeNote, setChangeNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<WorkoutTemplate | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    if (!name.trim()) {
+      setError('Give the template a name.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      setResult(
+        await saveWorkoutAsTemplate(workout.id, {
+          name: name.trim(),
+          change_note: changeNote.trim() || undefined,
+        }),
+      );
+      onSaved();
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet title="Save as template" onClose={onClose}>
+      <ThemedText type="small" themeColor="textSecondary">
+        Uses what you logged: per exercise the working sets, the rep and RIR range, and your top weight
+        as the starting weight. An existing template’s name makes a new version of it; the old one is
+        kept.
+      </ThemedText>
+      <Field label="Name" value={name} onChange={setName} placeholder="e.g. Squat day" />
+      {templates.length > 0 ? (
+        <View style={ui.wrap}>
+          {templates
+            .filter((t) => !t.archived)
+            .map((t) => (
+              <Chip key={t.id} label={t.name} selected={name === t.name} onPress={() => setName(t.name)} />
+            ))}
+        </View>
+      ) : null}
+      <Field label="What changed? (optional)" value={changeNote} onChange={setChangeNote} />
+      {error ? <Notice text={error} tone="danger" /> : null}
+      {result ? (
+        <>
+          <Notice text={statusText(result)} />
+          <Button label="Done" primary onPress={onClose} />
+        </>
+      ) : (
+        <Button label={saving ? 'Saving…' : 'Save'} primary disabled={saving} onPress={() => void save()} />
+      )}
+    </Sheet>
   );
 }
 
@@ -875,7 +1378,11 @@ const styles = StyleSheet.create({
   recordDetail: { minWidth: 76, textAlign: 'right' },
   repsCol: { width: 64 },
   recentRow: { gap: Spacing.half, paddingVertical: Spacing.one },
-  programDay: { gap: Spacing.half, marginTop: Spacing.one },
-  programDayTitle: { fontWeight: '600' },
+  workoutActions: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.three },
+  templateRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingVertical: Spacing.one },
+  arrows: { flexDirection: 'row', gap: Spacing.one },
+  arrow: { paddingHorizontal: Spacing.one, fontSize: 18 },
+  versionRow: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: Spacing.two, gap: Spacing.half },
+  slotEditor: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: Spacing.two, gap: Spacing.one },
   exerciseRow: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: Spacing.two, gap: Spacing.half },
 });

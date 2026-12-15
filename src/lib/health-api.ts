@@ -283,7 +283,9 @@ export interface Workout {
   id: number;
   day: string;
   name: string | null;
-  program_day_id: number | null;
+  template_id: number | null;
+  template_version_id: number | null;
+  template_version: number | null;
   energy: number | null;
   notes: string | null;
   started_at: string | null;
@@ -293,9 +295,9 @@ export interface Workout {
 }
 
 export interface PlanPreview {
-  program_day_id: number;
+  template_id: number;
   name: string;
-  weekday: number | null;
+  version: number | null;
   exercises: PlanSlot[];
 }
 
@@ -311,6 +313,8 @@ export interface WorkoutSummary {
   id: number;
   day: string;
   name: string | null;
+  template_id: number | null;
+  template_version: number | null;
   energy: number | null;
   finished: boolean;
   exercises: {
@@ -340,24 +344,47 @@ export interface ExerciseStats {
   history: { day: string; best_e1rm: number | null; top_weight: number; working_sets: number; volume_kg: number }[];
 }
 
-export interface Program {
+export interface TemplateVersion {
+  id: number;
+  number: number;
+  note: string | null;
+  created_at: string | null;
+  exercises: PlanSlot[];
+  /** What changed compared to the version before, in words. */
+  changes: string[];
+}
+
+export interface WorkoutTemplate {
   id: number;
   name: string;
-  active: boolean;
+  position: number;
+  archived: boolean;
   notes: string | null;
-  days: {
-    id: number;
-    name: string;
-    weekday: number | null;
-    weekday_name: string | null;
-    exercises: PlanSlot[];
-  }[];
+  version: number | null;
+  version_id: number | null;
+  updated_at: string | null;
+  /** The current version's exercises. */
+  exercises: PlanSlot[];
+  /** Newest first; only from getTemplate / updateTemplate. */
+  versions?: TemplateVersion[];
+  /** created | new_version | updated | unchanged (after a save). */
+  status?: 'created' | 'new_version' | 'updated' | 'unchanged';
+}
+
+export interface TemplateSlotInput {
+  exercise: string | number;
+  sets: number;
+  reps: string;
+  rir: string;
+  increment_kg?: number | null;
+  start_weight_kg?: number | null;
+  notes?: string | null;
 }
 
 export const getTrainingToday = () =>
   request<{ session: Workout | null; next: PlanPreview | null }>('/api/training/today');
 
-export const startWorkout = (body: { program_day?: number | string; energy?: number }) =>
+export const startWorkout = (body: { template?: number | string; energy?: number }) =>
   request<Workout>('/api/training/sessions', { method: 'POST', ...jsonBody(body) });
 
 export const updateWorkout = (
@@ -402,13 +429,45 @@ export const createExercise = (body: {
   increment_kg?: number;
 }) => request<Exercise>('/api/training/exercises', { method: 'POST', ...jsonBody(body) });
 
-export const getPrograms = () => request<Program[]>('/api/training/programs');
+export const getTemplates = () => request<WorkoutTemplate[]>('/api/training/templates');
 
-export const activateProgram = (id: number) =>
-  request<Program>(`/api/training/programs/${id}/activate`, { method: 'POST' });
+export const getTemplate = (id: number) =>
+  request<WorkoutTemplate>(`/api/training/templates/${id}`);
 
-export const deleteProgram = (id: number) =>
-  request<void>(`/api/training/programs/${id}`, { method: 'DELETE' });
+export const createTemplate = (body: {
+  name: string;
+  exercises: TemplateSlotInput[];
+  change_note?: string;
+  notes?: string;
+}) => request<WorkoutTemplate>('/api/training/templates', { method: 'POST', ...jsonBody(body) });
+
+/** exercises: the whole new list; a changed plan becomes a new version. */
+export const updateTemplate = (
+  id: number,
+  fields: {
+    name?: string;
+    notes?: string | null;
+    archived?: boolean;
+    exercises?: TemplateSlotInput[];
+    change_note?: string;
+  },
+) =>
+  request<WorkoutTemplate>(`/api/training/templates/${id}`, { method: 'PATCH', ...jsonBody(fields) });
+
+export const reorderTemplates = (ids: number[]) =>
+  request<WorkoutTemplate[]>('/api/training/templates/order', {
+    method: 'POST',
+    ...jsonBody({ ids }),
+  });
+
+export const deleteTemplate = (id: number) =>
+  request<void>(`/api/training/templates/${id}`, { method: 'DELETE' });
+
+export const saveWorkoutAsTemplate = (sessionId: number, body: { name?: string; change_note?: string }) =>
+  request<WorkoutTemplate>(`/api/training/sessions/${sessionId}/template`, {
+    method: 'POST',
+    ...jsonBody(body),
+  });
 
 // --- formatting -------------------------------------------------------------------
 

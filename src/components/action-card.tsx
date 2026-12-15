@@ -50,7 +50,7 @@ const DESTRUCTIVE = new Set([
   'delete_saved_meal',
   'delete_set',
   'delete_workout',
-  'delete_program',
+  'delete_template',
 ]);
 
 /** Arguments the Edit form can change (plain text and numbers). */
